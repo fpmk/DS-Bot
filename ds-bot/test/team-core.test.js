@@ -650,3 +650,224 @@ test('team-core feed controller start/stop is idempotent across duplicate starts
   }
   assert.deepEqual(closedCalls, [0, 1])
 })
+
+test('team-core update controller start/stop is idempotent, ignores stale stop, and guards null appUpdates', async () => {
+  const storage = makeStorage()
+  const store = createTeamStore({ storage })
+  const calls = []
+  let activeOwnSubs = 0
+  const ctrl = createUpdateController({
+    call: async (name) => {
+      calls.push(name)
+      if (name === 'update-install') return { phase: 'installing' }
+      return { phase: 'idle' }
+    },
+    update: store.update,
+    getAppUpdates: () => null,
+    getOwnAppUpdates: () => ({
+      state: async () => ({ phase: 'idle' }),
+      subscribe: () => {
+        activeOwnSubs += 1
+        return () => { activeOwnSubs -= 1 }
+      },
+    }),
+  })
+
+  // openAppUpdates is a safe no-op when appUpdates bridge is absent.
+  await ctrl.actions.openAppUpdates('0.4.2')
+
+  const stop1 = ctrl.start()
+  const stop2 = ctrl.start()
+  try {
+    // Second start must have torn down first start's subscriptions.
+    assert.equal(activeOwnSubs, 1)
+    // Calling stale stop1() must NOT reset wakeUpdate or break active run #2.
+    stop1()
+    assert.equal(activeOwnSubs, 1)
+
+    const checksBefore = calls.filter(n => n === 'update-check').length
+    await ctrl.actions.installUpdate()
+    await new Promise(resolve => setTimeout(resolve, 15))
+    const checksAfter = calls.filter(n => n === 'update-check').length
+    assert.equal(checksAfter > checksBefore, true, 'stale stop1 must not disable wakeUpdate for active run #2')
+  } finally {
+    stop2()
+  }
+  assert.equal(activeOwnSubs, 0)
+})
+
+test('team-core browser controller start/stop is idempotent and survives stop-then-restart cleanly', async () => {
+  const storage = makeStorage()
+  const store = createTeamStore({ storage })
+  store.roster.set({
+    ...indexRoster({
+      revision: 1,
+      browser: true,
+      bots: [{ id: 'bot-a', name: 'Alpha', sessionId: 'bot-a', parts: ['bot-a'] }],
+      rooms: [],
+    }),
+    ready: true,
+  })
+  let activeWaits = 0
+  let totalWaits = 0
+  let openViewCalls = 0
+  const bridge = {
+    acquire: async key => ({ partition: `persist:${key}` }),
+    forget: async () => {},
+    views: {
+      create: async () => { openViewCalls += 1 },
+      sync: async () => [],
+      hold: async () => {},
+      subscribe: () => () => {},
+      place: async () => {},
+      close: async () => {},
+    },
+  }
+  const browser = createBrowserController({
+    call: (name, _body, signal) => {
+      if (name === 'browser-wait') {
+        activeWaits += 1
+        totalWaits += 1
+        return new Promise((_resolve, reject) => {
+          signal?.addEventListener('abort', () => {
+            activeWaits -= 1
+            reject(new Error('aborted'))
+          })
+        })
+      }
+      return Promise.resolve({})
+    },
+    store,
+    bridge,
+    onClosePanel: () => store.ui.set(s => ({ ...s, details: null })),
+  })
+
+  // Duplicate start must tear down run #1 (no duplicate browser-wait loops) and ignore stale stop1.
+  const stop1 = browser.start()
+  const stop2 = browser.start()
+  await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(activeWaits, 1, 'duplicate start must not leave duplicate browser-wait polls')
+  stop1()
+  await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(activeWaits, 1, 'stale stop1 must not stop active run #2')
+  stop2()
+  await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(activeWaits, 0)
+
+  // Stop-then-restart (e.g. StrictMode double effect) must keep browser tabs & views working.
+  const stop3 = browser.start()
+  try {
+    await new Promise(resolve => setTimeout(resolve, 10))
+    assert.equal(activeWaits, 1, 'restarted controller must resume browser-wait polling')
+    assert.equal(totalWaits >= 3, true)
+    browser.actions.openBrowser('bot-a')
+    const tabId = browser.browserTabs.getSnapshot()['bot-a']?.active
+    assert.ok(tabId, 'restarted controller must still open tabs')
+    await browser.actions.browserShow(tabId, { left: 0, top: 0, width: 400, height: 300 })
+    assert.equal(openViewCalls >= 1, true, 'restarted controller must not stay permanently disposed')
+  } finally {
+    stop3()
+  }
+})
+
+test('team-core computer bridge skips backoff on intentional abort, refreshes tray on Bot rename/avatar, and uses fallback name', async () => {
+  const storage = makeStorage()
+  const store = createTeamStore({ storage })
+  store.roster.set({
+    ...indexRoster({
+      revision: 1,
+      computer: { enabled: true },
+      bots: [{ id: 'bot-a', name: 'Alpha', color: '#4d6bfe', sessionId: 'bot-a', parts: ['bot-a'] }],
+      rooms: [],
+    }),
+    ready: true,
+  })
+  const computerPayloads = []
+  let pollCount = 0
+  let abortFirst = null
+  const stop = startComputerBridge({
+    call: (name, _body, signal) => {
+      if (name === 'computer-cursor-wait') {
+        pollCount += 1
+        if (pollCount === 1) {
+          return new Promise((_resolve, reject) => {
+            signal?.addEventListener('abort', () => {
+              abortFirst = true
+              reject(new Error('aborted'))
+            })
+          })
+        }
+        return new Promise((_resolve, reject) => {
+          signal?.addEventListener('abort', () => reject(new Error('aborted')))
+        })
+      }
+      return Promise.resolve({})
+    },
+    store,
+    appComputer: {
+      computer: payload => computerPayloads.push(payload),
+      computerCursor: () => {},
+    },
+  })
+  try {
+    // Active lease for known bot-a and unknown bot-ghost.
+    store.computer.set({
+      leases: [
+        { botId: 'bot-a', kind: 'foreground', appName: 'Safari' },
+        { botId: 'bot-ghost', kind: 'background', appName: 'Finder' },
+      ],
+      bots: {},
+    })
+    assert.equal(computerPayloads.at(-1)?.rows?.[0]?.name, 'Alpha')
+    assert.equal(computerPayloads.at(-1)?.rows?.[1]?.name, 'a Bot')
+
+    // Renaming bot-a and changing its avatar refreshes tray rows automatically.
+    store.roster.set({
+      ...indexRoster({
+        revision: 2,
+        computer: { enabled: true },
+        bots: [{ id: 'bot-a', name: 'Alpha Prime', avatar: { image: 'data:image/png;base64,abc' }, sessionId: 'bot-a', parts: ['bot-a'] }],
+        rooms: [],
+      }),
+      ready: true,
+    })
+    assert.equal(computerPayloads.at(-1)?.rows?.[0]?.name, 'Alpha Prime')
+    assert.equal(computerPayloads.at(-1)?.rows?.[0]?.avatar, 'data:image/png;base64,abc')
+
+    // Toggling enabled true -> false -> true aborts poll #1 and starts poll #2 without 2000ms backoff.
+    await new Promise(resolve => setTimeout(resolve, 10))
+    assert.equal(pollCount, 1)
+    store.roster.set({ ...store.roster.getSnapshot(), computer: { enabled: false } })
+    store.roster.set({ ...store.roster.getSnapshot(), computer: { enabled: true } })
+    await new Promise(resolve => setTimeout(resolve, 60))
+    assert.equal(abortFirst, true)
+    assert.equal(pollCount, 2, 're-enabling after intentional abort must not wait 2000ms backoff')
+  } finally {
+    stop()
+  }
+})
+
+test('team-core navigation landOn always returns a Promise even on early exit', async () => {
+  const storage = makeStorage()
+  const store = createTeamStore({ storage })
+  store.roster.set(indexRoster({
+    revision: 1,
+    bots: [{ id: 'bot-a', sessionId: 'bot-a', parts: ['bot-a'] }],
+    rooms: [],
+  }))
+  const nav = createNavigationActions({
+    call: async () => ({}),
+    after: p => p,
+    pull: async () => false,
+    store,
+    onRetry: () => {},
+    onRecovered: () => {},
+    onLand: () => {},
+  })
+  const earlyMismatch = nav.actions.landOn('bot-a', null, 999)
+  assert.equal(typeof earlyMismatch?.then, 'function', 'landOn must return a Promise on expectedSeq mismatch')
+  await earlyMismatch
+  const fastLand = nav.actions.landOn('bot-a', null)
+  assert.equal(typeof fastLand?.then, 'function', 'landOn must return a Promise on direct land')
+  await fastLand
+})

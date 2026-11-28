@@ -284,7 +284,7 @@ export function apply(ctx) {
     onClosePanel: () => actions.closePanel(),
   })
   const { browserPages, browserTabs, browserHolds } = browserCtrl
-  if (browserCtrl.browsers) {
+  if (browserCtrl.hasBrowser) {
     ctx.effect(() => browserCtrl.start(), 'ds-bot: Bot browsers')
   }
 

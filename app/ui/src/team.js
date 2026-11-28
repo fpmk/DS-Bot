@@ -7,7 +7,6 @@ import { call } from '../../../ds-bot/src/client/api.js'
 import { noticeApprovals } from '../../../ds-bot/src/client/approval-notices.js'
 import { watchBotCompletions } from '../../../ds-bot/src/client/bot-completions.js'
 import { workPhrase } from '../../../ds-bot/src/client/cells.js'
-import { pruneDrafts } from '../../../ds-bot/src/client/draft-keep.js'
 import { frameLayout } from '../../../ds-bot/src/client/frame-layout.js'
 import { t } from '../../../ds-bot/src/client/i18n.js'
 import { messageJumpTarget } from '../../../ds-bot/src/client/message-jump.js'
@@ -179,7 +178,7 @@ export function createTeam() {
       })
     },
   })
-  const { browsers, browserHolds, browserPages, browserTabs } = browserCtrl
+  const { hasBrowser, browserHolds, browserPages, browserTabs } = browserCtrl
 
   const updateCtrl = createUpdateController({ call, update })
 
@@ -493,14 +492,14 @@ export function createTeam() {
       show(next)
       ui.set((state) => {
         const messageJump = next === id ? messageJumpTarget(id, message) : null
-        const dropOverlay = Boolean(state.newChat || state.exchange || state.menu || state.palette || state.shortcuts || state.inbox || state.inboxTarget || state.pendingOpen)
+        const dropOverlay = Boolean(state.newChat || state.exchange || state.menu || state.palette || state.groupSearch || state.shortcuts || state.inbox || state.inboxTarget || state.pendingOpen)
         const rp = switched ? pruneStaleWorkspace(state.rightPanel) : state.rightPanel
         const foldWorkspace = switched && state.view === 'workspace' && rp === null
         if (!dropOverlay && rp === state.rightPanel && !foldWorkspace && !messageJump && !state.messageJump) return state
         return {
           ...state,
           messageJump,
-          ...(dropOverlay ? { newChat: null, exchange: null, menu: null, palette: null, shortcuts: false, inbox: false, inboxTarget: fromInbox ? next : null, pendingOpen: null } : {}),
+          ...(dropOverlay ? { newChat: null, exchange: null, menu: null, palette: null, groupSearch: null, shortcuts: false, inbox: false, inboxTarget: fromInbox ? next : null, pendingOpen: null } : {}),
           ...(foldWorkspace ? { view: 'details' } : {}),
           rightPanel: rp,
         }
@@ -514,8 +513,8 @@ export function createTeam() {
       lastAgentSession = sessionId
       const hasClassicBrowser = Boolean(
         roster.getSnapshot().browser === true
-        && browsers
-        && (browsers.tabs.getSnapshot()[CLASSIC_BROWSER_OWNER]?.ids?.length ?? 0) > 0,
+        && hasBrowser
+        && (browserTabs.getSnapshot()[CLASSIC_BROWSER_OWNER]?.ids?.length ?? 0) > 0,
       )
       show(sessionId)
       ui.set((state) => {
@@ -589,7 +588,7 @@ export function createTeam() {
     },
     archiveAgentSession: async (agentId, sessionId) => {
       await after(call('agent-archive', { agentId, sessionId }))
-      pruneDrafts([sessionId])
+      pruneRemovedChatDrafts([sessionId], questionDrafts)
       pruneFailedSends([sessionId])
       if (lastAgentSession === sessionId) lastAgentSession = null
       if (shown.getSnapshot() === sessionId) {
@@ -612,7 +611,7 @@ export function createTeam() {
       const owned = roster.getSnapshot().agentsById?.[agentId]?.sessions ?? []
       const result = await after(call('remove-agent', { agentId }))
       if (owned.length > 0) {
-        pruneDrafts(owned)
+        pruneRemovedChatDrafts(owned, questionDrafts)
         pruneFailedSends(owned)
       }
       if (owned.includes(lastAgentSession)) lastAgentSession = null
@@ -776,16 +775,16 @@ export function createTeam() {
         const room = subjectId ? snap.roomsById?.[subjectId] : undefined
         if (bot || room) {
           const hasSide = Boolean(bot && state.side && (snap.sideChats?.[bot.id] ?? []).some(chat => chat?.id === state.side))
-          const hasBrowser = Boolean(
+          const hasBotBrowser = Boolean(
             bot
             && snap.browser === true
-            && browsers
-            && (browsers.tabs.getSnapshot()[bot.id]?.ids?.length ?? 0) > 0,
+            && hasBrowser
+            && (browserTabs.getSnapshot()[bot.id]?.ids?.length ?? 0) > 0,
           )
           return {
             ...state,
             rightPanel: null,
-            view: hasSide ? 'side' : hasBrowser ? 'browser' : 'details',
+            view: hasSide ? 'side' : hasBotBrowser ? 'browser' : 'details',
             ...(hasSide ? {} : { side: null }),
             renaming: false,
             tab: null,
@@ -793,8 +792,8 @@ export function createTeam() {
         }
         if (surface.getSnapshot().mode === 'agent'
           && snap.browser === true
-          && browsers
-          && (browsers.tabs.getSnapshot()[CLASSIC_BROWSER_OWNER]?.ids?.length ?? 0) > 0) {
+          && hasBrowser
+          && (browserTabs.getSnapshot()[CLASSIC_BROWSER_OWNER]?.ids?.length ?? 0) > 0) {
           return {
             ...state,
             rightPanel: null,

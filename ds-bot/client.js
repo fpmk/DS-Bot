@@ -30740,29 +30740,27 @@ function createNavigationActions({
           recovering.delete(botId);
         }
       },
-      landOn: (id, last, expectedSeq) => {
-        if (expectedSeq !== void 0 && expectedSeq !== seq) return void 0;
+      landOn: async (id, last, expectedSeq) => {
+        if (expectedSeq !== void 0 && expectedSeq !== seq) return;
         const mySeq = ++seq;
         if (!last && !shouldAbortLand) {
-          const target = partFor(id);
-          if (target && (!canLandTarget || canLandTarget(target, last))) onLand(target);
-          return void 0;
+          const target2 = partFor(id);
+          if (target2 && (!canLandTarget || canLandTarget(target2, last))) onLand(target2);
+          return;
         }
-        return (async () => {
-          let moved = currentOfLast(roster.getSnapshot(), last);
-          if (last && (moved === void 0 || moved === last.sessionId)) {
-            await pull().catch(() => {
-            });
-            if (mySeq !== seq) return;
-            moved = currentOfLast(roster.getSnapshot(), last);
-          }
+        let moved = currentOfLast(roster.getSnapshot(), last);
+        if (last && (moved === void 0 || moved === last.sessionId)) {
+          await pull().catch(() => {
+          });
           if (mySeq !== seq) return;
-          if (shouldAbortLand?.(last)) return;
-          const target = moved !== void 0 && moved !== last?.sessionId ? moved : partFor(id);
-          if (!target) return;
-          if (canLandTarget && !canLandTarget(target, last)) return;
-          onLand(target);
-        })();
+          moved = currentOfLast(roster.getSnapshot(), last);
+        }
+        if (mySeq !== seq) return;
+        if (shouldAbortLand?.(last)) return;
+        const target = moved !== void 0 && moved !== last?.sessionId ? moved : partFor(id);
+        if (!target) return;
+        if (canLandTarget && !canLandTarget(target, last)) return;
+        onLand(target);
       }
     }
   };
@@ -30781,7 +30779,11 @@ function createUpdateController({
   };
   let scheduleUpdate = () => {
   };
+  let activeRun = 0;
+  let activeStop = null;
   const start = () => {
+    activeStop?.();
+    const run2 = ++activeRun;
     let stopped = false;
     let updateTimer;
     const nextDelay = (value) => value?.phase === "installing" || value?.dsh?.phase === "installing" ? 2e3 : 60 * 6e4;
@@ -30824,16 +30826,22 @@ function createUpdateController({
       });
       unsubscribeOwn = ownAppUpdates.subscribe(takeOwn);
     }
-    return () => {
+    const stop = () => {
+      if (stopped) return;
       stopped = true;
       clearTimeout(updateTimer);
-      wakeUpdate = () => {
-      };
-      scheduleUpdate = () => {
-      };
+      if (activeRun === run2) {
+        activeStop = null;
+        wakeUpdate = () => {
+        };
+        scheduleUpdate = () => {
+        };
+      }
       unsubscribeApp?.();
       unsubscribeOwn?.();
     };
+    activeStop = stop;
+    return stop;
   };
   const actions = {
     checkUpdate: async () => {
@@ -30888,23 +30896,59 @@ function createBrowserController({
   onClosePanel = null
 }) {
   const { roster, ui } = store;
-  const browsers = bridge2 ? createBotBrowsers({ bridge: bridge2, createSource }) : null;
-  const browserHolds = browsers?.holds ?? createSource({});
-  const browserPages = browsers?.pages ?? createSource({});
-  const browserTabs = browsers?.tabs ?? createSource({});
+  const hasBrowser = Boolean(bridge2);
+  const browserHolds = createSource({});
+  const browserPages = createSource({});
+  const browserTabs = createSource({});
+  let currentBrowsers = null;
+  let detachMirrors = null;
+  let activeRun = 0;
+  let activeStop = null;
+  const detachCurrent = () => {
+    detachMirrors?.();
+    detachMirrors = null;
+  };
+  const ensureBrowsers = () => {
+    if (!bridge2) return null;
+    if (currentBrowsers) return currentBrowsers;
+    const next = createBotBrowsers({ bridge: bridge2, createSource });
+    currentBrowsers = next;
+    browserTabs.set(next.tabs.getSnapshot());
+    browserPages.set(next.pages.getSnapshot());
+    const existingHolds = browserHolds.getSnapshot();
+    if (existingHolds && Object.keys(existingHolds).length > 0) next.setHolds(existingHolds);
+    else browserHolds.set(next.holds.getSnapshot());
+    const offTabs = next.tabs.subscribe(() => {
+      if (currentBrowsers === next) browserTabs.set(next.tabs.getSnapshot());
+    });
+    const offPages = next.pages.subscribe(() => {
+      if (currentBrowsers === next) browserPages.set(next.pages.getSnapshot());
+    });
+    const offHolds = next.holds.subscribe(() => {
+      if (currentBrowsers === next) browserHolds.set(next.holds.getSnapshot());
+    });
+    detachMirrors = () => {
+      offTabs();
+      offPages();
+      offHolds();
+    };
+    return next;
+  };
+  if (hasBrowser) ensureBrowsers();
   const defaultResolveOwner = (id) => {
     const bot = id ? roster.getSnapshot().byId?.[id] : void 0;
     return bot ? { ownerId: bot.id, detailsId: id, isClassic: false } : null;
   };
   const ownerOf = resolveOwner ?? defaultResolveOwner;
   const actions = {};
-  if (browsers) {
+  if (hasBrowser) {
     Object.assign(actions, {
       openBrowser: (id) => {
         const target = ownerOf(id);
-        if (!target) return;
-        browsers.ensureTabs(target.ownerId);
-        if (browsers.tabs.getSnapshot()[target.ownerId]?.active == null) browsers.openTab(target.ownerId);
+        const inst = ensureBrowsers();
+        if (!target || !inst) return;
+        inst.ensureTabs(target.ownerId);
+        if (inst.tabs.getSnapshot()[target.ownerId]?.active == null) inst.openTab(target.ownerId);
         ui.set((state) => ({
           ...state,
           inbox: false,
@@ -30930,9 +30974,10 @@ function createBrowserController({
       },
       browserNewTab: (id) => {
         const target = ownerOf(id);
-        if (!target) return null;
-        browsers.ensureTabs(target.ownerId);
-        const tabId = browsers.openTab(target.ownerId);
+        const inst = ensureBrowsers();
+        if (!target || !inst) return null;
+        inst.ensureTabs(target.ownerId);
+        const tabId = inst.openTab(target.ownerId);
         ui.set((state) => ({
           ...state,
           inbox: false,
@@ -30946,8 +30991,9 @@ function createBrowserController({
       },
       browserPick: (id, tabId) => {
         const target = ownerOf(id);
-        if (!target) return;
-        browsers.activate(target.ownerId, tabId);
+        const inst = ensureBrowsers();
+        if (!target || !inst) return;
+        inst.activate(target.ownerId, tabId);
         ui.set((state) => ({
           ...state,
           inbox: false,
@@ -30958,18 +31004,20 @@ function createBrowserController({
           panelYield: yieldBrowser(state)
         }));
       },
-      browserEnsure: (botId) => browsers.ensureTabs(botId),
+      browserEnsure: (botId) => ensureBrowsers()?.ensureTabs(botId),
       browserCloseTab: onTabsEmptied ? async (botId, tabId) => {
-        await browsers.closeTab(botId, tabId);
-        const remaining = browsers.tabs.getSnapshot()[botId];
+        const inst = ensureBrowsers();
+        if (!inst) return;
+        await inst.closeTab(botId, tabId);
+        const remaining = inst.tabs.getSnapshot()[botId];
         if (remaining && remaining.ids.length > 0) return;
         onTabsEmptied(botId);
-      } : (botId, tabId) => browsers.closeTab(botId, tabId),
-      browserActivate: (botId, tabId) => browsers.activate(botId, tabId),
-      browserShow: (tabId, box) => browsers.show(tabId, box),
-      browserNavigate: (tabId, input) => browsers.navigate(tabId, input),
-      browserCommand: (tabId, name) => browsers.command(tabId, name),
-      browserFocus: (tabId) => browsers.focus(tabId),
+      } : (botId, tabId) => ensureBrowsers()?.closeTab(botId, tabId),
+      browserActivate: (botId, tabId) => ensureBrowsers()?.activate(botId, tabId),
+      browserShow: (tabId, box) => ensureBrowsers()?.show(tabId, box),
+      browserNavigate: (tabId, input) => ensureBrowsers()?.navigate(tabId, input),
+      browserCommand: (tabId, name) => ensureBrowsers()?.command(tabId, name),
+      browserFocus: (tabId) => ensureBrowsers()?.focus(tabId),
       browserTakeover: bridge2.views ? async (botId) => {
         const result = await call2("browser-takeover", { botId });
         await bridge2.views.hold(botId, true);
@@ -31007,8 +31055,11 @@ function createBrowserController({
     });
   }
   const start = () => {
-    if (!browsers) return () => {
+    if (!hasBrowser) return () => {
     };
+    activeStop?.();
+    const run2 = ++activeRun;
+    const inst = ensureBrowsers();
     let stopped = false;
     let stopReads = null;
     const sync = () => {
@@ -31016,13 +31067,13 @@ function createBrowserController({
       const snapshot = roster.getSnapshot();
       if (!snapshot.ready) return;
       const on = snapshot.browser === true;
-      if (on && !stopReads) stopReads = serveBrowserReads({ browsers, post: call2 });
+      if (on && !stopReads) stopReads = serveBrowserReads({ browsers: inst, post: call2 });
       if (!on && stopReads) {
         stopReads();
         stopReads = null;
       }
       const retainIds = [...snapshot.bots.map((bot) => bot.id), ...extraRetainIds()];
-      void Promise.resolve(browsers.retain(retainIds)).catch(() => {
+      void Promise.resolve(inst.retain(retainIds)).catch(() => {
       });
       if (reconcileUi) {
         reconcileUi(snapshot, on);
@@ -31032,16 +31083,29 @@ function createBrowserController({
     };
     sync();
     const offRoster = roster.subscribe(sync);
-    return () => {
+    const stop = () => {
+      if (stopped) return;
       stopped = true;
       offRoster();
       stopReads?.();
       stopReads = null;
-      browsers.dispose();
+      if (activeRun === run2) {
+        activeStop = null;
+        if (currentBrowsers === inst) {
+          currentBrowsers = null;
+          detachCurrent();
+        }
+        inst.dispose();
+      }
     };
+    activeStop = stop;
+    return stop;
   };
   return {
-    browsers,
+    get browsers() {
+      return currentBrowsers;
+    },
+    hasBrowser,
     browserHolds,
     browserPages,
     browserTabs,
@@ -31168,7 +31232,8 @@ function startComputerBridge({
           }
         } catch {
           if (pollAbort === ctrl) pollAbort = null;
-          if (!stopped && roster.getSnapshot().computer?.enabled === true) await pause(2e3);
+          if (stopped || ctrl?.signal?.aborted) continue;
+          if (roster.getSnapshot().computer?.enabled === true) await pause(2e3);
         }
       }
     };
@@ -78960,7 +79025,7 @@ function apply(ctx) {
     onClosePanel: () => actions.closePanel()
   });
   const { browserPages, browserTabs, browserHolds } = browserCtrl;
-  if (browserCtrl.browsers) {
+  if (browserCtrl.hasBrowser) {
     ctx.effect(() => browserCtrl.start(), "ds-bot: Bot browsers");
   }
   ctx.effect(() => () => {
