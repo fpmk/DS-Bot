@@ -327,15 +327,6 @@ test('a Session with no Bot whose open CLI never took read-only stops when its p
   assert.equal(readFileSync(recordPath, 'utf8').match(/session\/prompt/g)?.length, 1)
 })
 
-test('a Session with no Bot gets its read-only mode back after the CLI switches itself (#2466)', async (t) => {
-  const { ctx, agent } = await bootWithoutBot(t, { preset: 'custom', spec: new Error('custom knobs resolve to no preset') })
-  send(agent, 'switch-mode')
-  await waitForIdle(ctx, agent)
-  send(agent, 'show-mode')
-  await waitForIdle(ctx, agent)
-  assert.match(texts(agent), /mode: bypass[\s\S]*mode: ask;/)
-})
-
 test('a maintenance note does not prompt a CLI that lacks the required mode (#2466)', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'dsb-refuse-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -416,4 +407,37 @@ test('a switch reply that confirms the mode wins over an older notice (#2466)', 
   await engine.prompt(session, [{ type: 'text', text: 'hello' }])
   await until(1)
   assert.deepEqual(prompted(), ['ask'])
+})
+
+test('a notice that arrives after the switch reply wins over it (#2466)', async (t) => {
+  const { open, prompted } = await openRequired(t, ['--notice-after-switch-reply'])
+  await assert.rejects(open(), { code: 'LOCAL_AGENT_MODE' })
+  assert.deepEqual(prompted(), [])
+})
+
+test('a thinking-level reply that reports the mode counts before the prompt (#2466)', async (t) => {
+  const { engine, open, prompted, until } = await openRequired(t, ['--thought-levels', '--thought-reply-mode'])
+  const session = await open()
+  await engine.prompt(session, [{ type: 'text', text: 'hello' }], { effort: 'high' })
+  await until(1)
+  assert.deepEqual(prompted(), ['ask'])
+})
+
+test('a Session with no Bot stops the turn when the CLI leaves read-only mid-turn (#2466)', async (t) => {
+  const { ctx, agent } = await bootWithoutBot(t, { preset: 'custom', spec: new Error('custom knobs resolve to no preset') })
+  send(agent, 'flip-mid-turn')
+  await waitForIdle(ctx, agent)
+  const end = agent.session.snapshotEvents().filter(event => event.type === 'turn/end').at(-1)
+  assert.equal(end?.data.reason.error?.code, 'LOCAL_AGENT_MODE')
+  assert.doesNotMatch(texts(agent), /went on/)
+})
+
+test('a required ACP mode comes back after the CLI switches itself (#2466)', async (t) => {
+  const { engine, open, prompted, until } = await openRequired(t, [])
+  const session = await open()
+  await engine.prompt(session, [{ type: 'text', text: 'switch-mode' }])
+  await until(1)
+  await engine.prompt(session, [{ type: 'text', text: 'hello' }])
+  await until(2)
+  assert.deepEqual(prompted(), ['ask', 'ask'])
 })

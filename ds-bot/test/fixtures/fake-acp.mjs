@@ -35,6 +35,8 @@ const flipOnThought = process.argv.includes('--flip-mode-on-thought')
 const flipOnCancel = process.argv.includes('--flip-mode-on-cancel')
 const switchReportsOther = process.argv.includes('--switch-reports-other')
 const staleNoticeOnSwitch = process.argv.includes('--stale-notice-on-switch')
+const noticeAfterReply = process.argv.includes('--notice-after-switch-reply')
+const thoughtReplyMode = process.argv.includes('--thought-reply-mode')
 const flipOnSwitch = Number(process.argv.find(arg => arg.startsWith('--flip-mode-on-switch='))?.split('=')[1] ?? 0)
 let modeSwitches = 0
 const agyModes = process.argv.includes('--agy-modes')
@@ -236,6 +238,11 @@ async function runPrompt(session, prompt, requestId) {
   if (text.includes('count-sessions')) { finish(`sessions: ${sessions.size}`); return }
   if (/\bhang\b/.test(text)) { session.pendingPrompt = requestId; return }
   if (text.includes('show-state')) { finish(`cwd: ${process.cwd()}; effort: ${session.thoughtLevel ?? 'default'}${legacyModels ? `; model: ${session.model ?? 'default'}` : ''}`); return }
+  if (text.includes('flip-mid-turn')) {
+    flipMode(sessionId)
+    setTimeout(() => finish('flipped and went on'), 100)
+    return
+  }
   if (text.includes('switch-mode')) {
     flipMode(sessionId)
     finish(`mode: ${session.mode}`)
@@ -512,6 +519,12 @@ process.stdin.on('data', (chunk) => {
               break
             }
             session.mode = params.value
+            if (noticeAfterReply) {
+              // One stdout write: the reply confirms the switch, the notice after it flips back.
+              process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id, result: { configOptions: [modeOption(session.mode)] } })}\n${JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: params.sessionId, update: { sessionUpdate: 'config_option_update', configOptions: [modeOption(MODES.at(-1))] } } })}\n`)
+              session.mode = MODES.at(-1)
+              break
+            }
             if (++modeSwitches === flipOnSwitch) flipMode(params.sessionId)
             if (switchReportsOther) {
               session.mode = MODES.at(-1)
@@ -522,6 +535,12 @@ process.stdin.on('data', (chunk) => {
           if (params.configId === 'thought_level') {
             sessions.get(params.sessionId).thoughtLevel = params.value
             if (flipOnThought) flipMode(params.sessionId)
+            if (thoughtReplyMode) {
+              const session = sessions.get(params.sessionId)
+              session.mode = MODES.at(-1)
+              reply(id, { configOptions: [modeOption(session.mode)] })
+              break
+            }
           }
           saveSaved()
           reply(id, {})
