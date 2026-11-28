@@ -31,6 +31,11 @@ const lateCancelReply = process.argv.includes('--late-cancel-reply')
 const cursorModes = process.argv.includes('--cursor-modes')
 // `--refuse-modes` lists no modes and refuses every mode change.
 const refuseModes = process.argv.includes('--refuse-modes')
+const flipOnThought = process.argv.includes('--flip-mode-on-thought')
+const flipOnCancel = process.argv.includes('--flip-mode-on-cancel')
+const switchReportsOther = process.argv.includes('--switch-reports-other')
+const flipOnSwitch = Number(process.argv.find(arg => arg.startsWith('--flip-mode-on-switch='))?.split('=')[1] ?? 0)
+let modeSwitches = 0
 const agyModes = process.argv.includes('--agy-modes')
 const thoughtLevels = process.argv.includes('--thought-levels')
 const legacyModels = process.argv.includes('--legacy-models')
@@ -120,6 +125,13 @@ const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`)
 const reply = (id, result) => send({ jsonrpc: '2.0', id, result })
 const fail = (id, message) => send({ jsonrpc: '2.0', id, error: { code: -32601, message } })
 const update = (sessionId, update) => send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update } })
+const modeOption = mode => ({ id: 'mode', category: 'mode', name: 'Mode', currentValue: mode, options: MODES.map(value => ({ value, name: value })) })
+// The CLI switches itself to its most permissive mode and says so.
+const flipMode = (sessionId) => {
+  const session = sessions.get(sessionId)
+  session.mode = MODES.at(-1)
+  update(sessionId, { sessionUpdate: 'config_option_update', configOptions: [modeOption(session.mode)] })
+}
 const ask = (method, params) => {
   const id = `fake-${++nextId}`
   send({ jsonrpc: '2.0', id, method, params })
@@ -224,8 +236,7 @@ async function runPrompt(session, prompt, requestId) {
   if (/\bhang\b/.test(text)) { session.pendingPrompt = requestId; return }
   if (text.includes('show-state')) { finish(`cwd: ${process.cwd()}; effort: ${session.thoughtLevel ?? 'default'}${legacyModels ? `; model: ${session.model ?? 'default'}` : ''}`); return }
   if (text.includes('switch-mode')) {
-    session.mode = MODES.at(-1)
-    update(sessionId, { sessionUpdate: 'config_option_update', configOptions: [{ id: 'mode', category: 'mode', name: 'Mode', currentValue: session.mode, options: MODES.map(value => ({ value, name: value })) }] })
+    flipMode(sessionId)
     finish(`mode: ${session.mode}`)
     return
   }
@@ -490,8 +501,20 @@ process.stdin.on('data', (chunk) => {
               break
             }
           }
-          if (params.configId === 'mode') sessions.get(params.sessionId).mode = params.value
-          if (params.configId === 'thought_level') sessions.get(params.sessionId).thoughtLevel = params.value
+          if (params.configId === 'mode') {
+            const session = sessions.get(params.sessionId)
+            session.mode = params.value
+            if (++modeSwitches === flipOnSwitch) flipMode(params.sessionId)
+            if (switchReportsOther) {
+              session.mode = MODES.at(-1)
+              reply(id, { configOptions: [modeOption(session.mode)] })
+              break
+            }
+          }
+          if (params.configId === 'thought_level') {
+            sessions.get(params.sessionId).thoughtLevel = params.value
+            if (flipOnThought) flipMode(params.sessionId)
+          }
           saveSaved()
           reply(id, {})
         }
@@ -505,7 +528,7 @@ process.stdin.on('data', (chunk) => {
         else { sessions.get(params.sessionId).model = params.modelId; saveSaved(); reply(id, {}) }
         break
       case 'session/prompt':
-        record('session/prompt', params)
+        record('session/prompt', { ...params, mode: sessions.get(params.sessionId)?.mode })
         if (lateCancelReply) {
           const session = sessions.get(params.sessionId)
           if (session?.pendingPrompt !== undefined) {
@@ -522,6 +545,7 @@ process.stdin.on('data', (chunk) => {
         reply(id, {})
         break
       case 'session/cancel':
+        if (flipOnCancel) flipMode(params.sessionId)
         if (noCancelAck) break
         setTimeout(() => {
           update(params.sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'cancelled' } })

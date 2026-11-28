@@ -266,6 +266,7 @@ export class AcpEngine {
     }
     const session = [...this.sessions.values()].find(entry => entry.acpSessionId === params?.sessionId)
     if (session === undefined) return
+    this.noteMode(session, method, params?.update)
     if (session.promptTurn?.cancelled) return
     // Devin CLI 3000.12 reports its compaction this way, not as compaction_update.
     if (method === '_cognition.ai/compaction') {
@@ -366,8 +367,6 @@ export class AcpEngine {
         if (Array.isArray(update.configOptions)) {
           session.configOptions = update.configOptions
           session.modes = update.modes?.availableModes ?? configOptionsOf(update.configOptions, 'mode')?.options ?? session.modes
-          const modeOption = configOptionsOf(update.configOptions, 'mode')
-          if (modeOption !== undefined) session.modeId = modeOption.currentValue
           if (update.configOptions.length > 0) {
             this.remember(update)
             this.onListedUpdate?.(update)
@@ -380,7 +379,6 @@ export class AcpEngine {
         }
         break
       }
-      case 'current_mode_update': session.modeId = update.currentModeId; break
       case 'compaction_update': session.push({ type: 'compaction', status: compactionStatus(update.status) }); break
       default: break
     }
@@ -560,8 +558,7 @@ export class AcpEngine {
       session.models = listed.models
       // The preset maps to a mode only once the agent has listed its own.
       const mode = acpMode(preset, session.modes, this.engine.modes)
-      const applied = mode !== undefined && await this.setOption(session, 'mode', mode, { strict: true }).then(() => true, () => false)
-      session.modeId = applied ? mode : undefined
+      const applied = mode !== undefined && await this.applyMode(session, mode)
       session.requiredPreset = openArgs.requiredPreset
       // A required mode the agent does not take fails the turn: its own mode may
       // allow more than the Session does.
@@ -632,13 +629,36 @@ export class AcpEngine {
   // The CLI may switch its own mode mid-session: a Session that requires one gets it
   // back before every prompt, or the prompt is not sent.
   async holdMode(session) {
+    for (let attempt = 0; attempt < 2 && !this.modeHeld(session); attempt++) {
+      const mode = acpMode(session.requiredPreset(), session.modes, this.engine.modes)
+      if (mode === undefined) break
+      await this.applyMode(session, mode)
+    }
+    if (!this.modeHeld(session)) throw modeRefused(this.engine.name, session.requiredPreset())
+  }
+
+  modeHeld(session) {
     const required = session.requiredPreset?.()
-    if (required === undefined) return
-    if ((this.engine.modes?.[required] ?? MODES[required]?.acp ?? []).includes(session.modeId)) return
-    const mode = acpMode(required, session.modes, this.engine.modes)
-    const applied = mode !== undefined && await this.setOption(session, 'mode', mode, { strict: true }).then(() => true, () => false)
-    if (!applied) throw modeRefused(this.engine.name, required)
-    session.modeId = mode
+    return required === undefined || (this.engine.modes?.[required] ?? MODES[required]?.acp ?? []).includes(session.modeId)
+  }
+
+  // A switch leaves the mode the CLI reports, in its reply or in a notice that
+  // arrived meanwhile, not the one asked for.
+  async applyMode(session, mode) {
+    const notices = session.modeNotices ?? 0
+    const reply = await this.setOption(session, 'mode', mode, { strict: true }).then(result => ({ result }), () => undefined)
+    if (reply === undefined) return false
+    if ((session.modeNotices ?? 0) === notices) session.modeId = configOptionsOf(reply.result?.configOptions ?? [], 'mode')?.currentValue ?? mode
+    return session.modeId === mode
+  }
+
+  // Mode notices count even after a cancel: the next prompt checks what they report.
+  noteMode(session, method, update) {
+    if (method !== 'session/update') return
+    const option = update?.sessionUpdate === 'config_option_update' && Array.isArray(update.configOptions) ? configOptionsOf(update.configOptions, 'mode') : undefined
+    if (option === undefined && update?.sessionUpdate !== 'current_mode_update') return
+    session.modeId = option === undefined ? update.currentModeId : option.currentValue
+    session.modeNotices = (session.modeNotices ?? 0) + 1
   }
 
   supportsImages(session) {
@@ -678,7 +698,6 @@ export class AcpEngine {
     await this.waitForPrompt(session, signal)
     signal?.throwIfAborted()
     const peer = await this.ensure()
-    await this.holdMode(session)
     if (configOptionsOf(session.configOptions ?? [], 'thought_level') !== undefined || session.defaultEffort !== undefined || session.effort !== undefined) {
       const current = session.effort ?? session.defaultEffort
       const target = effort ?? session.defaultEffort
@@ -695,6 +714,8 @@ export class AcpEngine {
         session.push({ type: 'effort', defaultEffort: session.defaultEffort, effort: undefined })
       }
     }
+    // Checked last: anything awaited before may have let the CLI switch its mode.
+    await this.holdMode(session)
     signal?.throwIfAborted()
     const turn = session.promptTurn = {
       cancelled: false,

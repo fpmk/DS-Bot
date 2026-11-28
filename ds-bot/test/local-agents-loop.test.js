@@ -355,3 +355,57 @@ test('a maintenance note does not prompt a CLI that lacks the required mode (#24
   await assert.rejects(adapter.note('s1', 'show-mode', AbortSignal.timeout(10_000)), /did not switch/)
   assert.equal(readFileSync(recordPath, 'utf8').match(/session\/prompt/g)?.length, 1)
 })
+
+async function openRequired(t, args) {
+  const dir = mkdtempSync(join(tmpdir(), 'dsb-mode-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const recordPath = join(dir, 'calls.jsonl')
+  const engine = new AcpEngine('local-acp-fake', { name: 'Fake ACP', command: process.execPath, args: [FIXTURE, '--record', recordPath, ...args] }, { findExecutable: path => path })
+  t.after(() => engine.close?.())
+  const open = () => engine.open('s1', { cwd: dir, preset: 'read-only', requiredPreset: () => 'read-only' })
+  // The mode the CLI was in when each prompt reached it.
+  const prompted = () => (existsSync(recordPath) ? readFileSync(recordPath, 'utf8') : '').split('\n').filter(Boolean)
+    .map(line => JSON.parse(line)).filter(call => call.method === 'session/prompt').map(call => call.params.mode)
+  const until = async (count) => {
+    for (let i = 0; i < 300 && prompted().length < count; i++) await new Promise(resolve => setTimeout(resolve, 10))
+  }
+  return { engine, open, prompted, until }
+}
+
+test('a required ACP mode is checked after the thinking level switch, right before the prompt (#2466)', async (t) => {
+  const { engine, open, prompted, until } = await openRequired(t, ['--thought-levels', '--flip-mode-on-thought'])
+  const session = await open()
+  await engine.prompt(session, [{ type: 'text', text: 'hello' }], { effort: 'high' })
+  await until(1)
+  assert.deepEqual(prompted(), ['ask'])
+})
+
+test('a mode notice that comes with the switch acknowledgement is kept (#2466)', async (t) => {
+  const { engine, open, prompted, until } = await openRequired(t, ['--flip-mode-on-switch=2'])
+  const session = await open()
+  await engine.prompt(session, [{ type: 'text', text: 'switch-mode' }])
+  await until(1)
+  await engine.prompt(session, [{ type: 'text', text: 'hello' }])
+  await until(2)
+  assert.deepEqual(prompted(), ['ask', 'ask'])
+})
+
+test('a mode switch counts as the mode its reply reports (#2466)', async (t) => {
+  const { open, prompted } = await openRequired(t, ['--switch-reports-other'])
+  await assert.rejects(open(), { code: 'LOCAL_AGENT_MODE' })
+  assert.deepEqual(prompted(), [])
+})
+
+test('a mode notice after a cancel still counts for the next prompt (#2466)', async (t) => {
+  const { engine, open, prompted, until } = await openRequired(t, ['--flip-mode-on-cancel'])
+  const session = await open()
+  const control = new AbortController()
+  const first = engine.prompt(session, [{ type: 'text', text: 'hang' }], { signal: control.signal }).catch(() => {})
+  await until(1)
+  control.abort()
+  engine.cancel(session)
+  await first
+  await engine.prompt(session, [{ type: 'text', text: 'hello' }])
+  await until(2)
+  assert.deepEqual(prompted(), ['ask', 'ask'])
+})
