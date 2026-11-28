@@ -344,13 +344,7 @@ export class LocalAgentAdapter extends LlmAdapter {
       // A CLI takes its model and permission mode when its session opens. A
       // changed secret set also requires replacing the Codex process, even mid-turn.
       if (isDeepStrictEqual(live.secrets, resolveSecrets()) && isDeepStrictEqual(live.spec?.env ?? {}, spec.env ?? {})) {
-        // An open ACP session that never took a mode the Session now requires is
-        // reopened, so the turn fails there instead of running in the CLI's own mode.
-        const unmoded = live.spec.kind === 'acp' && live.engineSession !== undefined
-          && live.engineSession.modePreset !== preset && this.deps.requireModeFor?.(sessionId) === true
-        if (unmoded) {
-          if (live.state !== 'idle') await Promise.resolve(this.stopTurn(live, 'the permission mode could not be applied')).catch(() => {})
-        } else if ((live.model === options.model && live.preset === preset) || live.state !== 'idle') return live
+        if ((live.model === options.model && live.preset === preset) || live.state !== 'idle') return live
       } else {
         if (live.pending.size > 0 || live.orphanedPending?.size > 0) {
           orphanedPending = new Map([
@@ -970,7 +964,7 @@ export class LocalAgentAdapter extends LlmAdapter {
         resumeOnly: switchOnResumeLost && priorCliId !== undefined && !isForkOpen,
         mode,
         preset,
-        requireMode: this.deps.requireModeFor?.(sessionId) === true,
+        requiredPreset: () => this.deps.requiredPresetFor?.(sessionId),
         review: this.deps.reviewFor?.(sessionId) === true,
         model: options.model,
         defaultEffort: live.defaultEffort,
@@ -1632,7 +1626,7 @@ export class LocalAgentAdapter extends LlmAdapter {
       resumeOnly: priorCliId !== undefined,
       mode: cliMode(live.spec.kind, live.preset),
       preset: live.preset,
-      requireMode: this.deps.requireModeFor?.(sessionId) === true,
+      requiredPreset: () => this.deps.requiredPresetFor?.(sessionId),
       review: this.deps.reviewFor?.(sessionId) === true,
       model: live.model,
       defaultEffort: live.record === undefined || live.record.model === live.model ? live.defaultEffort : undefined,

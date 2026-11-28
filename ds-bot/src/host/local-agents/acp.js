@@ -8,7 +8,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { JsonRpcPeer, wireProcess, EventQueue } from './jsonrpc.js'
 import { PROBE_FORCE_KILL_AFTER_MS, cleanEnv, findEngineExecutable, launchOf, probeEnv, runProbeCommand, spawnAgent, terminateChild } from './discover.js'
-import { acpMode } from './engines.js'
+import { MODES, acpMode } from './engines.js'
 
 const CLIENT = { name: 'ds-bot', version: '1' }
 // DS Bot's loopback MCP server, which carries the Bot's team tools.
@@ -45,6 +45,8 @@ const REPORTED_TOOL_CALLS_MAX = 1_000
 // {type:'done',reason,usage?} | {type:'error',error} | {type:'usage',usage} |
 // {type:'context',used?,size?} (how full the CLI's own context is) |
 // {type:'compaction',status:'started'|'completed'|'failed'}
+const modeRefused = (name, preset) => Object.assign(new Error(`${name} did not switch to a ${preset} mode, so the turn did not start. Pick a permission preset for this Session.`), { code: 'LOCAL_AGENT_MODE' })
+
 export class AcpEngine {
   constructor(route, engine, { findExecutable, defaultEfforts = new Map(), sessionEfforts, cancelAckTimeoutMs = CANCEL_ACK_TIMEOUT_MS, onListedUpdate, catalog } = {}) {
     this.route = route
@@ -364,6 +366,8 @@ export class AcpEngine {
         if (Array.isArray(update.configOptions)) {
           session.configOptions = update.configOptions
           session.modes = update.modes?.availableModes ?? configOptionsOf(update.configOptions, 'mode')?.options ?? session.modes
+          const modeOption = configOptionsOf(update.configOptions, 'mode')
+          if (modeOption !== undefined) session.modeId = modeOption.currentValue
           if (update.configOptions.length > 0) {
             this.remember(update)
             this.onListedUpdate?.(update)
@@ -376,6 +380,7 @@ export class AcpEngine {
         }
         break
       }
+      case 'current_mode_update': session.modeId = update.currentModeId; break
       case 'compaction_update': session.push({ type: 'compaction', status: compactionStatus(update.status) }); break
       default: break
     }
@@ -555,14 +560,14 @@ export class AcpEngine {
       session.models = listed.models
       // The preset maps to a mode only once the agent has listed its own.
       const mode = acpMode(preset, session.modes, this.engine.modes)
-      const strict = openArgs.requireMode === true
       const applied = mode !== undefined && await this.setOption(session, 'mode', mode, { strict: true }).then(() => true, () => false)
-      session.modePreset = applied ? preset : undefined
+      session.modeId = applied ? mode : undefined
+      session.requiredPreset = openArgs.requiredPreset
       // A required mode the agent does not take fails the turn: its own mode may
       // allow more than the Session does.
-      if (strict && !applied) {
+      if (openArgs.requiredPreset?.() !== undefined && !applied) {
         if (this.caps.close) await peer.request('session/close', { sessionId: session.acpSessionId }, { timeout: 15_000 }).catch(() => {})
-        throw Object.assign(new Error(`${this.engine.name} did not switch to a ${preset} mode, so the turn did not start. Pick a permission preset for this Session.`), { code: 'LOCAL_AGENT_MODE' })
+        throw modeRefused(this.engine.name, preset)
       }
       // A model the agent does not take fails the turn: going on would answer with a
       // model the user did not pick.
@@ -624,6 +629,18 @@ export class AcpEngine {
     }
   }
 
+  // The CLI may switch its own mode mid-session: a Session that requires one gets it
+  // back before every prompt, or the prompt is not sent.
+  async holdMode(session) {
+    const required = session.requiredPreset?.()
+    if (required === undefined) return
+    if ((this.engine.modes?.[required] ?? MODES[required]?.acp ?? []).includes(session.modeId)) return
+    const mode = acpMode(required, session.modes, this.engine.modes)
+    const applied = mode !== undefined && await this.setOption(session, 'mode', mode, { strict: true }).then(() => true, () => false)
+    if (!applied) throw modeRefused(this.engine.name, required)
+    session.modeId = mode
+  }
+
   supportsImages(session) {
     return (this.workerOf(session) ?? this).caps.image
   }
@@ -661,6 +678,7 @@ export class AcpEngine {
     await this.waitForPrompt(session, signal)
     signal?.throwIfAborted()
     const peer = await this.ensure()
+    await this.holdMode(session)
     if (configOptionsOf(session.configOptions ?? [], 'thought_level') !== undefined || session.defaultEffort !== undefined || session.effort !== undefined) {
       const current = session.effort ?? session.defaultEffort
       const target = effort ?? session.defaultEffort

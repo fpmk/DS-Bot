@@ -223,6 +223,12 @@ async function runPrompt(session, prompt, requestId) {
   if (text.includes('count-sessions')) { finish(`sessions: ${sessions.size}`); return }
   if (/\bhang\b/.test(text)) { session.pendingPrompt = requestId; return }
   if (text.includes('show-state')) { finish(`cwd: ${process.cwd()}; effort: ${session.thoughtLevel ?? 'default'}${legacyModels ? `; model: ${session.model ?? 'default'}` : ''}`); return }
+  if (text.includes('switch-mode')) {
+    session.mode = MODES.at(-1)
+    update(sessionId, { sessionUpdate: 'config_option_update', configOptions: [{ id: 'mode', category: 'mode', name: 'Mode', currentValue: session.mode, options: MODES.map(value => ({ value, name: value })) }] })
+    finish(`mode: ${session.mode}`)
+    return
+  }
   if (text.includes('show-mode')) { finish(`mode: ${session.mode}; refused: ${refusedModes}`); return }
   if (text.includes('late-permission')) {
     void ask('session/request_permission', {

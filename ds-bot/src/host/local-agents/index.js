@@ -324,7 +324,7 @@ export function install(rt, { probeSignIn: checkSignIn = probeSignIn, probeVersi
       if (record !== undefined) Object.assign(record, patch)
     },
     presetFor: sessionId => presetOf(rt, sessionId),
-    requireModeFor: sessionId => presetUnreadable(rt, sessionId),
+    requiredPresetFor: sessionId => presetUnreadable(rt, sessionId) ? 'read-only' : undefined,
     freshMemoryView: sessionId => rt.freshMemoryView?.(sessionId),
     onCompaction: (sessionId, info) => {
       rt.contextRuntime?.bumpEpoch(sessionId, info?.reason ?? 'cli-compaction')

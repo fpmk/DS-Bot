@@ -20,18 +20,19 @@ import { install as installParts } from '../src/host/parts.js'
 const FIXTURE = fileURLToPath(new URL('./fixtures/fake-acp.mjs', import.meta.url))
 const TEAM = ['message_bot', 'approve_agent_action']
 
-function makeAdapter(ctx, records = {}) {
+function makeAdapter(ctx, records = {}, { args = [], ...deps } = {}) {
   return new LocalAgentAdapter({
     rt: { warn: () => {}, ctx },
     customAgents: () => [{ id: 'fake', name: 'Fake ACP', command: 'x', args: [] }],
     findExecutable: path => path,
-    spawnEngine: (kind, route, spec) => new AcpEngine(route, { ...spec, command: process.execPath, args: [FIXTURE] }, { findExecutable: path => path }),
+    spawnEngine: (kind, route, spec) => new AcpEngine(route, { ...spec, command: process.execPath, args: [FIXTURE, ...args] }, { findExecutable: path => path }),
     record: sessionId => records[sessionId],
     saveRecord: (sessionId, record) => { records[sessionId] = record },
     presetFor: () => 'workspace-write',
     cwdFor: async () => mkdtempSync(join(tmpdir(), 'dsb-cwd-')),
     probeCwd: () => mkdtempSync(join(tmpdir(), 'dsb-probe-')),
     toolsFor: options => (options.tools ?? []).filter(tool => TEAM.includes(tool.name)),
+    ...deps,
   })
 }
 
@@ -323,5 +324,34 @@ test('a Session with no Bot whose open CLI never took read-only stops when its p
   await waitForIdle(ctx, agent)
   const end = agent.session.snapshotEvents().filter(event => event.type === 'turn/end').at(-1)
   assert.equal(end?.data.reason.error?.code, 'LOCAL_AGENT_MODE')
+  assert.equal(readFileSync(recordPath, 'utf8').match(/session\/prompt/g)?.length, 1)
+})
+
+test('a Session with no Bot gets its read-only mode back after the CLI switches itself (#2466)', async (t) => {
+  const { ctx, agent } = await bootWithoutBot(t, { preset: 'custom', spec: new Error('custom knobs resolve to no preset') })
+  send(agent, 'switch-mode')
+  await waitForIdle(ctx, agent)
+  send(agent, 'show-mode')
+  await waitForIdle(ctx, agent)
+  assert.match(texts(agent), /mode: bypass[\s\S]*mode: ask;/)
+})
+
+test('a maintenance note does not prompt a CLI that lacks the required mode (#2466)', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'dsb-refuse-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const recordPath = join(dir, 'calls.jsonl')
+  const ctx = new Context()
+  await mountAgentLoopTestDependencies(ctx)
+  t.after(() => ctx.fiber.dispose())
+  let required
+  const adapter = makeAdapter(ctx, {}, { presetFor: () => 'read-only', requiredPresetFor: () => required, args: ['--refuse-modes', '--record', recordPath] })
+  t.after(() => adapter.dispose())
+  ctx.llm.registerAdapter(['local-acp-fake'], adapter)
+  await mountAgentLoopTestHarness(ctx)
+  const agent = await ctx.agentLoop.create(SessionId('s1'), { provider: 'local-acp-fake', model: 'default' })
+  send(agent, 'hello')
+  await waitForIdle(ctx, agent)
+  required = 'read-only'
+  await assert.rejects(adapter.note('s1', 'show-mode', AbortSignal.timeout(10_000)), /did not switch/)
   assert.equal(readFileSync(recordPath, 'utf8').match(/session\/prompt/g)?.length, 1)
 })
