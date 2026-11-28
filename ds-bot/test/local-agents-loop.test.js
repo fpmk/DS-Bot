@@ -441,3 +441,12 @@ test('a required ACP mode comes back after the CLI switches itself (#2466)', asy
   await until(2)
   assert.deepEqual(prompted(), ['ask', 'ask'])
 })
+
+test('a mode notice right after the turn replied does not fail that turn (#2466)', async (t) => {
+  const { ctx, agent } = await bootWithoutBot(t, { preset: 'custom', spec: new Error('custom knobs resolve to no preset') })
+  send(agent, 'flip-after-reply')
+  await waitForIdle(ctx, agent)
+  const end = agent.session.snapshotEvents().filter(event => event.type === 'turn/end').at(-1)
+  assert.equal(end?.data.reason.error, undefined)
+  assert.match(texts(agent), /replied/)
+})

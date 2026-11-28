@@ -238,6 +238,13 @@ async function runPrompt(session, prompt, requestId) {
   if (text.includes('count-sessions')) { finish(`sessions: ${sessions.size}`); return }
   if (/\bhang\b/.test(text)) { session.pendingPrompt = requestId; return }
   if (text.includes('show-state')) { finish(`cwd: ${process.cwd()}; effort: ${session.thoughtLevel ?? 'default'}${legacyModels ? `; model: ${session.model ?? 'default'}` : ''}`); return }
+  if (text.includes('flip-after-reply')) {
+    // One stdout write: the turn's reply, then a mode notice after it.
+    update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'replied' } })
+    session.mode = MODES.at(-1)
+    process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id: requestId, result: { stopReason: 'end_turn' } })}\n${JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: { sessionUpdate: 'config_option_update', configOptions: [modeOption(session.mode)] } } })}\n`)
+    return
+  }
   if (text.includes('flip-mid-turn')) {
     flipMode(sessionId)
     setTimeout(() => finish('flipped and went on'), 100)

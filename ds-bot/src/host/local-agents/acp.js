@@ -664,7 +664,7 @@ export class AcpEngine {
   setModeId(session, modeId) {
     session.modeId = modeId
     // A CLI that leaves a required mode mid-turn has the turn stopped, not run on.
-    if (session.running && session.promptTurn?.cancelled !== true && !this.modeHeld(session)) {
+    if (session.running && session.promptTurn?.cancelled !== true && session.promptTurn?.replied !== true && !this.modeHeld(session)) {
       session.push({ type: 'error', error: modeRefused(this.engine.name, session.requiredPreset()) })
       this.cancel(session)
     }
@@ -738,7 +738,7 @@ export class AcpEngine {
     const onAbort = () => { turn.cancelled = true }
     signal?.addEventListener('abort', onAbort, { once: true })
     session.running = true
-    const reply = session.pendingPrompt = peer.request('session/prompt', { sessionId: session.acpSessionId, prompt: acpPrompt(blocks) }, { signal: turn.controller.signal, timeout: 0 })
+    const reply = session.pendingPrompt = peer.request('session/prompt', { sessionId: session.acpSessionId, prompt: acpPrompt(blocks) }, { signal: turn.controller.signal, timeout: 0, onResult: () => { turn.replied = true } })
     reply.then(
       (result) => {
         if (turn.cancelled) return
