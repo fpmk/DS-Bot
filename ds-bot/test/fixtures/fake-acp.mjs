@@ -34,6 +34,7 @@ const refuseModes = process.argv.includes('--refuse-modes')
 const flipOnThought = process.argv.includes('--flip-mode-on-thought')
 const flipOnCancel = process.argv.includes('--flip-mode-on-cancel')
 const switchReportsOther = process.argv.includes('--switch-reports-other')
+const staleNoticeOnSwitch = process.argv.includes('--stale-notice-on-switch')
 const flipOnSwitch = Number(process.argv.find(arg => arg.startsWith('--flip-mode-on-switch='))?.split('=')[1] ?? 0)
 let modeSwitches = 0
 const agyModes = process.argv.includes('--agy-modes')
@@ -503,6 +504,13 @@ process.stdin.on('data', (chunk) => {
           }
           if (params.configId === 'mode') {
             const session = sessions.get(params.sessionId)
+            if (staleNoticeOnSwitch) {
+              // The old mode is announced while the switch is under way; the reply confirms the new one.
+              update(params.sessionId, { sessionUpdate: 'config_option_update', configOptions: [modeOption(MODES.at(-1))] })
+              session.mode = params.value
+              reply(id, { configOptions: [modeOption(session.mode)] })
+              break
+            }
             session.mode = params.value
             if (++modeSwitches === flipOnSwitch) flipMode(params.sessionId)
             if (switchReportsOther) {

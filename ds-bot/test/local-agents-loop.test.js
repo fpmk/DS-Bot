@@ -409,3 +409,11 @@ test('a mode notice after a cancel still counts for the next prompt (#2466)', as
   await until(2)
   assert.deepEqual(prompted(), ['ask', 'ask'])
 })
+
+test('a switch reply that confirms the mode wins over an older notice (#2466)', async (t) => {
+  const { engine, open, prompted, until } = await openRequired(t, ['--stale-notice-on-switch'])
+  const session = await open()
+  await engine.prompt(session, [{ type: 'text', text: 'hello' }])
+  await until(1)
+  assert.deepEqual(prompted(), ['ask'])
+})

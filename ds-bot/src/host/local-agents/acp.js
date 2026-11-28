@@ -642,13 +642,15 @@ export class AcpEngine {
     return required === undefined || (this.engine.modes?.[required] ?? MODES[required]?.acp ?? []).includes(session.modeId)
   }
 
-  // A switch leaves the mode the CLI reports, in its reply or in a notice that
-  // arrived meanwhile, not the one asked for.
+  // A switch leaves the mode the CLI reports, not the one asked for: its reply's
+  // mode, else that of a notice that arrived meanwhile.
   async applyMode(session, mode) {
     const notices = session.modeNotices ?? 0
     const reply = await this.setOption(session, 'mode', mode, { strict: true }).then(result => ({ result }), () => undefined)
     if (reply === undefined) return false
-    if ((session.modeNotices ?? 0) === notices) session.modeId = configOptionsOf(reply.result?.configOptions ?? [], 'mode')?.currentValue ?? mode
+    const reported = configOptionsOf(reply.result?.configOptions ?? [], 'mode')?.currentValue
+    if (reported !== undefined) session.modeId = reported
+    else if ((session.modeNotices ?? 0) === notices) session.modeId = mode
     return session.modeId === mode
   }
 
