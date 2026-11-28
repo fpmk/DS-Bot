@@ -286,7 +286,7 @@ async function runPrompt(session, prompt, requestId) {
       options: [
         { optionId: 'allow-once', name: 'Allow once', kind: 'allow_once' },
         { optionId: 'reject', name: 'Reject', kind: 'reject_once' },
-      ],
+      ].filter(option => !text.includes('no-reject') || option.kind !== 'reject_once'),
     })
     const outcome = answer?.result?.outcome
     if (process.argv.includes('--stall-after-permission')) {

@@ -1488,7 +1488,11 @@ export class LocalAgentAdapter extends LlmAdapter {
             name: APPROVE_TOOL,
             approvalEvidence: { kind: 'external-agent', cwd: event.cwd, action: call.args },
             // The Session may have turned read-only while this waited: a change it no longer allows is refused.
-            resolve: (result) => event.reply(presetAnswer(this.deps.presetFor(live.sessionId) === 'read-only' ? 'read-only' : undefined, event) ?? pickAllowOption(event.options, result)),
+            // A refusal is null when the CLI lists no reject option; only undefined defers to the answer.
+            resolve: (result) => {
+              const refusal = presetAnswer(this.deps.presetFor(live.sessionId) === 'read-only' ? 'read-only' : undefined, event)
+              event.reply(refusal !== undefined ? refusal : pickAllowOption(event.options, result))
+            },
           })
           for (const chunk of emitCalls([call])) yield chunk
           yield { type: 'finish', reason: { kind: 'tool-calls' } }

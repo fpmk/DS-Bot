@@ -448,19 +448,21 @@ test('a mode notice right after the turn replied does not fail that turn (#2466)
   assert.match(texts(agent), /replied/)
 })
 
-test('a pending approval is refused once the Session turned read-only (#2466)', async (t) => {
-  const requests = []
-  let booted
-  booted = await bootWithoutBot(t, {
-    preset: 'workspace-write',
-    approval: { request: (req) => { requests.push(req); booted.presets.preset = 'read-only'; return Promise.resolve('allowed-once') } },
+for (const [name, text] of [['a reject option', 'ask-permission'], ['no reject option', 'ask-permission no-reject']]) {
+  test(`a pending approval is refused once the Session turned read-only, with ${name} (#2466)`, async (t) => {
+    const requests = []
+    let booted
+    booted = await bootWithoutBot(t, {
+      preset: 'workspace-write',
+      approval: { request: (req) => { requests.push(req); booted.presets.preset = 'read-only'; return Promise.resolve('allowed-once') } },
+    })
+    const { ctx, agent } = booted
+    send(agent, text)
+    await waitForIdle(ctx, agent)
+    assert.equal(requests.length, 1)
+    assert.doesNotMatch(texts(agent), /allowed via allow-once/)
   })
-  const { ctx, agent } = booted
-  send(agent, 'ask-permission')
-  await waitForIdle(ctx, agent)
-  assert.equal(requests.length, 1)
-  assert.doesNotMatch(texts(agent), /allowed via allow-once/)
-})
+}
 
 test('an error reply followed by a mode notice reports the error, not the mode (#2466)', async (t) => {
   const { ctx, agent } = await bootWithoutBot(t, { preset: 'custom', spec: new Error('custom knobs resolve to no preset') })
