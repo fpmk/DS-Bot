@@ -698,9 +698,11 @@ test('usage scan aborting on dispose never touches closed ledger or warns, and a
 
 test('usage incrementally syncs a session on turn/end into usage.sqlite without waiting for usageView', async (t) => {
   const home = mkdtempSync(join(tmpdir(), 'ds-bot-usage-turn-sync-'))
-  t.after(() => rmSync(home, { recursive: true, force: true, maxRetries: 5 }))
   const ctx = fakeContext()
-  t.after(() => ctx.dispose())
+  t.after(async () => {
+    await ctx.dispose()
+    rmSync(home, { recursive: true, force: true, maxRetries: 5 })
+  })
   let pageCalls = 0
   ctx.sessionController = {
     list: async () => ({ items: [] }),

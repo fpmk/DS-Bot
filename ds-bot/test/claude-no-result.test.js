@@ -264,11 +264,16 @@ process.stdin.on('data', (chunk) => {
 
 test('claude: late result within grace window preserves real success and error, and clean exit before stdout drains never double-finishes (#2382)', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'dsb-claude-late-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const cleanups = []
+  t.after(async () => {
+    for (const fn of cleanups.reverse()) await fn()
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5 })
+  })
   const fixture = join(dir, 'fake-claude-late.mjs')
   writeFileSync(fixture, `
 import { spawn } from 'node:child_process'
-const send = (m) => process.stdout.write(JSON.stringify(m) + '\\n')
+import { writeSync } from 'node:fs'
+const send = (m) => writeSync(1, JSON.stringify(m) + '\\n')
 let buf = ''
 process.stdin.setEncoding('utf8')
 process.stdin.on('data', (chunk) => {
@@ -300,10 +305,11 @@ process.stdin.on('data', (chunk) => {
       }, 150)
     } else if (text.includes('exit-before-drain-success') || text.includes('exit-before-drain-error')) {
       // Spawn a helper that inherits stdout, writes the closing result AFTER this process exits 0, then closes stdout.
+      // Flush stdout via callback before exiting so Windows overlapped pipes deliver the line before process exit.
       const payload = text.includes('exit-before-drain-error')
         ? JSON.stringify({ type: 'result', subtype: 'error_during_execution', is_error: true, session_id: 'claude-late-' + process.pid, result: 'late drain failure' })
         : JSON.stringify({ type: 'result', subtype: 'success', session_id: 'claude-late-' + process.pid, result: 'ok', usage: { input_tokens: 77, output_tokens: 11 } })
-      const helper = spawn(process.execPath, ['-e', 'setTimeout(() => { process.stdout.write(process.argv[1] + String.fromCharCode(10)); process.exit(0) }, 60)', payload], {
+      const helper = spawn(process.execPath, ['-e', 'setTimeout(() => { process.stdout.write(process.argv[1] + String.fromCharCode(10), () => process.exit(0)) }, 60)', payload], {
         stdio: ['ignore', 1, 'ignore'],
       })
       helper.unref()
@@ -315,7 +321,7 @@ process.stdin.on('data', (chunk) => {
 
   // 1. Late success and late error within the grace window are both preserved accurately.
   const adapter = makeClaudeAdapter({ claude: fixture, claudeOpts: { resultGraceMs: 250, resultFallbackMs: 400 } })
-  t.after(() => adapter.dispose())
+  cleanups.push(() => adapter.dispose())
 
   const ok = await collect(adapter.stream(options('s-ok', [user('m1', 'late-success')])))
   assert.equal(ok.finish?.kind, 'stop')
@@ -332,9 +338,9 @@ process.stdin.on('data', (chunk) => {
   const engine = new ClaudeEngine(
     'local-claude-code',
     { name: 'Claude Code', kind: 'claude', command: process.execPath, args: [fixture] },
-    { findExecutable: p => p, resultGraceMs: 250, resultFallbackMs: 400 },
+    { findExecutable: p => p, resultGraceMs: 2_000, resultFallbackMs: 2_500 },
   )
-  t.after(() => engine.close())
+  cleanups.push(() => engine.close())
 
   const drainEvents = async (sessionId, promptText) => {
     const session = await engine.open(sessionId, { cwd: dir, mode: 'default', model: 'claude-sonnet' })
@@ -369,7 +375,7 @@ process.stdin.on('data', (chunk) => {
     { name: 'Claude Code', kind: 'claude', command: process.execPath, args: [fixture] },
     { findExecutable: p => p, resultGraceMs: 50, resultFallbackMs: 80 },
   )
-  t.after(() => shortEngine.close())
+  cleanups.push(() => shortEngine.close())
   const lateSession = await shortEngine.open('d-after', { cwd: dir, mode: 'default', model: 'claude-sonnet' })
   const lateClosed = new Promise(resolve => lateSession.child.once('close', resolve))
   await shortEngine.prompt(lateSession, [{ type: 'text', text: 'after-grace-result' }])
