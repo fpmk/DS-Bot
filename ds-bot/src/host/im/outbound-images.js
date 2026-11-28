@@ -25,10 +25,8 @@ const isRemoteTarget = (target) => {
 const decodeMarkdownDestination = (raw) => {
   const trimmed = String(raw ?? '').trim()
   if (/^[a-z]:\\/i.test(trimmed)) return trimmed
-  const windowsHome = trimmed.startsWith('~\\')
-  return trimmed.replace(/\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~])/g, (escape, punctuation, offset) =>
-    // Keep the home separator and separators before names such as .gemini and _turn.
-    windowsHome && (offset === 1 || punctuation === '.' || punctuation === '_') ? escape : punctuation)
+  if (trimmed.startsWith('~\\')) return '~\\' + trimmed.slice(2).replace(/\\([()<> ])/g, '$1')
+  return trimmed.replace(/\\([!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~])/g, '$1')
 }
 
 const parseDestination = (text, openIdx) => {

@@ -78,9 +78,14 @@ test('extractLocalMarkdownImages preserves Windows home-relative destinations (#
 })
 
 test('extractLocalMarkdownImages decodes escaped punctuation in Windows home-relative image names (#2405)', () => {
-  const path = win32.join('~', '1pics', 'plot(1)+.png')
-  const escaped = path.replace(/[()+]/g, char => '\\' + char)
-  assert.deepEqual(extractLocalMarkdownImages(`![Plot](${escaped})`).map(link => link.path), [path])
+  const paths = [
+    win32.join('~', '1pics', 'plot(1).png'),
+    win32.join('~', 'pics', '-archive', '_x', '.cache', 'plot (1).png'),
+  ]
+  for (const path of paths) {
+    const escaped = path.replace(/[() ]/g, char => '\\' + char)
+    assert.deepEqual(extractLocalMarkdownImages(`![Plot](${escaped})`).map(link => link.path), [path])
+  }
 })
 
 test('extractLocalMarkdownImages preserves loose/nested list images and respects fence quote depth (#1761)', () => {
