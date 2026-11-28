@@ -81,6 +81,8 @@ export function createTeamStore({
     goalOpen: null,
     approvalOpen: null,
     inbox: false,
+    chatCovered: false,
+    messageJump: null,
     ...(extraUi ?? {}),
   })
 

@@ -11,7 +11,7 @@ export function createFeedController({
   openFeed,
   read,
   onNoteLive,
-  isCovered = snap => snap.inbox === true || Boolean(snap.newChat),
+  isCovered = snap => snap.inbox === true || Boolean(snap.newChat) || snap.chatCovered === true,
   reconnectNoticeMs = DEFAULT_RECONNECT_NOTICE_MS,
 } = {}) {
   const { roster, ui } = store
@@ -83,6 +83,8 @@ export function createFeedController({
             turn: resolvedTurn,
             seq: hasSeq ? item.seq : null,
           })
+          const entry = next.outline.find(candidate => candidate.turn === next.turn)
+          if (entry?._synthetic && hasSeq) entry[item.kind === 'bot' ? 'responseSeq' : 'promptSeq'] = item.seq
           effectiveTurn = next.turn
           return {
             ...row,
@@ -114,6 +116,7 @@ export function createFeedController({
             turn: data.turn,
             seq: Number.isInteger(data.seq) ? data.seq : null,
           })
+          if (typeof data.messageId === 'string') next.outline.find(entry => entry.turn === next.turn).messageId = data.messageId
           return {
             ...row,
             updatedAt: Math.max(row.updatedAt ?? 0, data.time ?? 0),

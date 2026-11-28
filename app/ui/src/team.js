@@ -13,6 +13,7 @@ import { sameVersion } from '../../../ds-bot/src/client/dsh-offer.js'
 import { frameLayout } from '../../../ds-bot/src/client/frame-layout.js'
 import { t } from '../../../ds-bot/src/client/i18n.js'
 import { lookOf } from '../../../ds-bot/src/client/mark.js'
+import { messageJumpTarget } from '../../../ds-bot/src/client/message-jump.js'
 import { needsIdleSample } from '../../../ds-bot/src/client/polling.js'
 import { requestPreparation } from '../../../ds-bot/src/client/speech.js'
 import { writeMode } from '../../../ds-bot/src/client/surface.js'
@@ -424,7 +425,7 @@ export function createTeam() {
         : (snap.mainBotId ?? snap.bots?.[0]?.id)
       if (targetTeam) actions.openSession(targetTeam)
     },
-    openSession: (id) => {
+    openSession: (id, message) => {
       if (isAgentSessionId(id)) {
         actions.openAgentSession(id)
         return
@@ -440,12 +441,14 @@ export function createTeam() {
       const fromInbox = ui.getSnapshot().inbox === true
       show(next)
       ui.set((state) => {
+        const messageJump = next === id ? messageJumpTarget(id, message) : null
         const dropOverlay = Boolean(state.newChat || state.exchange || state.menu || state.palette || state.shortcuts || state.inbox || state.inboxTarget || state.pendingOpen)
         const rp = switched ? pruneStaleWorkspace(state.rightPanel) : state.rightPanel
         const foldWorkspace = switched && state.view === 'workspace' && rp === null
-        if (!dropOverlay && rp === state.rightPanel && !foldWorkspace) return state
+        if (!dropOverlay && rp === state.rightPanel && !foldWorkspace && !messageJump && !state.messageJump) return state
         return {
           ...state,
+          messageJump,
           ...(dropOverlay ? { newChat: null, exchange: null, menu: null, palette: null, shortcuts: false, inbox: false, inboxTarget: fromInbox ? next : null, pendingOpen: null } : {}),
           ...(foldWorkspace ? { view: 'details' } : {}),
           rightPanel: rp,
@@ -1033,7 +1036,7 @@ export function createTeam() {
   // DSH's Session status and its own tool cells.
   roster.subscribe(followWork)
   work.subscribe(followWork)
-  const isCovered = snap => snap.inbox === true || Boolean(snap.newChat)
+  const isCovered = snap => snap.inbox === true || Boolean(snap.newChat) || snap.chatCovered === true
   let wasCovered = isCovered(ui.getSnapshot())
   ui.subscribe(() => {
     const covered = isCovered(ui.getSnapshot())
