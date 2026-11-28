@@ -44,6 +44,9 @@ const MEMORY_UPDATE_REPLAY_BYTES = 8 * 1024
 const TURN_CONFIRMING_EVENTS = new Set(['text', 'thought', 'activity', 'call', 'permission', 'usage', 'done'])
 
 const IDLE_CLOSE_MS = 10 * 60_000
+// A turn whose CLI reports a tool call still running (a long build or test run)
+// is not idle; only one silent this long is treated as stalled.
+const ACTIVE_TOOL_CLOSE_MS = 60 * 60_000
 // Brief coalescing window to batch parallel MCP tools/call requests from one CLI step.
 const CALL_BATCH_WINDOW_MS = 8
 const MEMORY_CONTEXT_KINDS = new Set([OWN_MEMORY_SOURCE, GROUP_MEMORY_SOURCE, MEMORY_UPDATE_SOURCE, MEMORY_RECALL_SOURCE])
@@ -427,21 +430,32 @@ export class LocalAgentAdapter extends LlmAdapter {
       mute: false,
     }
     const idleCloseMs = this.deps.idleCloseMs ?? IDLE_CLOSE_MS
-    live.scheduleIdle = () => {
-      clearTimeout(live.idle)
-      if (live.dead || !(idleCloseMs > 0)) return
+    const activeToolCloseMs = Math.max(idleCloseMs, this.deps.activeToolCloseMs ?? ACTIVE_TOOL_CLOSE_MS)
+    let quietMs = 0
+    const arm = (ms) => {
       live.idle = setTimeout(() => {
         if (live.dead) return
+        quietMs += ms
         if (live.state === 'suspended') {
           live.scheduleIdle()
+          return
+        }
+        if (live.state === 'running' && quietMs < activeToolCloseMs && live.engine.toolRunning?.(live.engineSession) === true) {
+          arm(activeToolCloseMs - quietMs)
           return
         }
         const error = live.state === 'running'
           ? new LlmError(`${live.spec.name} stalled: no activity before the local-agent idle timeout.`, 'LOCAL_AGENT_EXIT')
           : undefined
         void this.closeLive(live, { idle: true, error })
-      }, idleCloseMs)
+      }, ms)
       live.idle.unref?.()
+    }
+    live.scheduleIdle = () => {
+      clearTimeout(live.idle)
+      quietMs = 0
+      if (live.dead || !(idleCloseMs > 0)) return
+      arm(idleCloseMs)
     }
     live.push = (event) => {
       if (live.dead) return
@@ -598,6 +612,8 @@ export class LocalAgentAdapter extends LlmAdapter {
   stopTurn(live, reason) {
     live.state = 'idle'
     live.stopped = true
+    // A stopped turn may hold the longer running-tool deadline; idle again starts the idle one.
+    live.scheduleIdle?.()
     live.queue.length = 0
     const stopped = live.engineSession === undefined ? undefined : live.engine.cancel?.(live.engineSession)
     live.mcp?.failAll(new Error(reason))
@@ -760,6 +776,7 @@ export class LocalAgentAdapter extends LlmAdapter {
           }
         } else {
           if (session.promptFileUnsupported === true) live.promptFileRetry = true
+          if (session.cliFlagUnsupported === true) live.cliFlagRetry = true
           live.handed = live.handedBefore
           if (Object.hasOwn(live, 'promptHashBefore')) live.promptHash = live.promptHashBefore
         }
@@ -1171,6 +1188,11 @@ export class LocalAgentAdapter extends LlmAdapter {
         yield* this.stream(options)
         return
       }
+      if (live.closeFailure === undefined && live.cliFlagRetry === true) {
+        live.cliFlagRetry = false
+        yield* this.stream(options)
+        return
+      }
       if (live.closeFailure === undefined && live.forkFallbackRetry === true) {
         live.forkFallbackRetry = false
         yield* this.stream(options)
@@ -1574,7 +1596,7 @@ export class LocalAgentAdapter extends LlmAdapter {
   // Runs `work` on a Session's CLI session while no turn uses it. A CLI session the
   // Session has no process for is opened for it and let go of after, so the next turn
   // opens it again with its own tools and instructions.
-  async maintain(sessionId, signal, work) {
+  async maintain(sessionId, signal, work, { retryCliFlags = 2 } = {}) {
     let live = this.live.get(sessionId)
     const record = live === undefined ? this.deps.record(sessionId) : undefined
     if (live === undefined && record?.cliSessionId === undefined) throw new LlmError('this conversation has no session of its local agent yet', 'LOCAL_AGENT_ERROR')
@@ -1598,15 +1620,23 @@ export class LocalAgentAdapter extends LlmAdapter {
     }
     // What a finished turn left behind is not this request's answer.
     live.events.length = 0
+    let retry = false
     try {
       signal?.throwIfAborted()
       return await work(live)
+    } catch (error) {
+      if (retryCliFlags > 0 && live.engineSession?.cliFlagUnsupported === true) {
+        retry = true
+      } else {
+        throw error
+      }
     } finally {
       if (live.state !== 'idle') await this.stopTurn(live, 'the request was stopped')
       live.events.length = 0
       live.mute = true
-      if (opened) await this.closeLive(live, { idle: true })
+      if (opened || retry) await this.closeLive(live, { idle: true })
     }
+    return await this.maintain(sessionId, signal, work, { retryCliFlags: retryCliFlags - 1 })
   }
 
   async openFor(live, sessionId) {
@@ -1740,7 +1770,7 @@ export class LocalAgentAdapter extends LlmAdapter {
   // team tools and read-only access, which is let go of after: the context steward's
   // call, and the memory review's. `route` and `model` name the CLI when the
   // request serves a Bot rather than one of its conversations.
-  async ask(sessionId, { system, prompt, signal, route: named, model: namedModel, kind }) {
+  async ask(sessionId, { system, prompt, signal, route: named, model: namedModel, kind, retryCliFlags = 2 }) {
     if (this.disposed) throw new LlmError('the local agents adapter is disposed', 'NO_ADAPTER')
     const record = named !== undefined ? { route: named, model: namedModel } : this.live.get(sessionId) ?? this.deps.record(sessionId)
     const route = record?.route
@@ -1750,33 +1780,40 @@ export class LocalAgentAdapter extends LlmAdapter {
     const engine = isolated ? this.deps.spawnEngine(spec.kind, route, spec) : this.engine(route)
     const request = { controller: new AbortController(), done: Promise.withResolvers(), engine, isolated }
     this.sideRequests.add(request)
-    signal = AbortSignal.any([request.controller.signal, ...(signal === undefined ? [] : [signal])])
+    const effectiveSignal = AbortSignal.any([request.controller.signal, ...(signal === undefined ? [] : [signal])])
     const sideId = `dsbot-side-${randomUUID()}`
     let session
     let probeDir
+    let retry = false
     try {
-      signal.throwIfAborted()
+      effectiveSignal.throwIfAborted()
       probeDir = this.deps.probeCwd()
       session = await engine.open(sideId, {
         cwd: probeDir, mcp: undefined, mode: cliMode(spec.kind, 'read-only'), preset: 'read-only', model: record.model, ephemeral: true,
         instructions: spec.kind === 'codex' ? system : undefined,
         system: spec.kind === 'claude' ? system : undefined,
       }).catch(error => { throw toLlmError(error, { spec }) })
-      signal.throwIfAborted()
+      effectiveSignal.throwIfAborted()
       const side = { state: 'running', pending: new Map(), spec }
       // A decision needs no long thinking: the least the model offers, when it lists any.
       const efforts = (this.modelCache.get(route) ?? []).find(model => model.id === record.model)?.reasoning?.efforts ?? []
       const effort = efforts.some(entry => entry.id === 'off') ? 'off' : efforts[0]?.id
       // An ACP prompt resolves only when its turn ends, and its events wait in the
       // queue; a prompt the CLI refuses ends the request at once.
-      const refused = Promise.resolve(engine.prompt(session, [{ type: 'text', text: spec.kind === 'acp' ? `${system}\n\n${prompt}` : prompt }], { signal, effort }))
+      const refused = Promise.resolve(engine.prompt(session, [{ type: 'text', text: spec.kind === 'acp' ? `${system}\n\n${prompt}` : prompt }], { signal: effectiveSignal, effort }))
         .then(() => new Promise(() => {}), error => ({ type: 'error', error }))
-      const result = await this.collect(side, () => ({ event: Promise.race([session.next(), refused]), drop: () => {} }), signal)
+      const result = await this.collect(side, () => ({ event: Promise.race([session.next(), refused]), drop: () => {} }), effectiveSignal)
       return this.meter({ sessionId, route, model: record.model }, result, kind).text
+    } catch (error) {
+      if (retryCliFlags > 0 && session?.cliFlagUnsupported === true) {
+        retry = true
+      } else {
+        throw error
+      }
     } finally {
       try {
         if (session !== undefined) {
-          if (signal.aborted) await engine.cancel?.(session)
+          if (effectiveSignal.aborted) await engine.cancel?.(session)
           await engine.closeSession?.(session)
         }
       } finally {
@@ -1787,6 +1824,7 @@ export class LocalAgentAdapter extends LlmAdapter {
         request.done.resolve()
       }
     }
+    if (retry) return await this.ask(sessionId, { system, prompt, signal, route: named, model: namedModel, kind, retryCliFlags: retryCliFlags - 1 })
   }
 
   async dispose() {

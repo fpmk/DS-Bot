@@ -153,10 +153,16 @@ export function createSessionStore({
     return new Map(map).set(id, { ...entry, ...patch })
   })
 
+  const clearMessageJump = () => {
+    const jump = store.ui.getSnapshot().messageJump
+    if (jump) store.ui.set(state => (state.messageJump === jump ? { ...state, messageJump: null } : state))
+  }
+
   const clearShown = () => {
     const before = shown.getSnapshot()
     if (before === null) return
     shown.set(null)
+    clearMessageJump()
     editRow(before, row => ({ ...row, retainedBy: { mainView: 0 } }))
   }
 
@@ -165,6 +171,7 @@ export function createSessionStore({
     onShow?.(id, roster.getSnapshot())
     if (shown.getSnapshot() === id) return
     const before = shown.getSnapshot()
+    clearMessageJump()
     shown.set(id)
     if (before) editRow(before, row => ({ ...row, retainedBy: { mainView: 0 } }))
     editRow(id, row => ({ ...row, replyCount: row.replyCount ?? 0, retainedBy: { mainView: 1 } }))

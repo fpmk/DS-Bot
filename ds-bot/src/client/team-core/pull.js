@@ -79,6 +79,7 @@ export function createTeamPull({
   let applied = 0
   let avatarIncomplete = false
   let liveKey
+  let appliedRosterLiveKey
   let activityKey = '{}'
   let workKey = ''
   let computerKey = '{}'
@@ -90,14 +91,14 @@ export function createTeamPull({
     const value = await call('state', {
       since,
       models: known.modelsKey ?? '',
-      live: liveKey,
+      live: appliedRosterLiveKey,
       locale: language(),
       avatars: 'ref',
     })
     if (order < applied) return false
     applied = order
 
-    const prevLiveKey = liveKey
+    const prevLiveKey = appliedRosterLiveKey
     const liveSame = liveKey !== undefined && value.liveKey !== undefined && value.liveKey === liveKey
     if (value.liveKey !== undefined) liveKey = value.liveKey
 
@@ -129,10 +130,12 @@ export function createTeamPull({
 
     const current = roster.getSnapshot()
     const liveChanged = value.liveKey !== undefined && value.liveKey !== prevLiveKey
+    const rosterLiveSame = appliedRosterLiveKey !== undefined && value.liveKey !== undefined && value.liveKey === appliedRosterLiveKey
     if (value.unchanged || (!avatarIncomplete && value.revision === current.revision && value.modelsKey === current.modelsKey)) {
-      if (!liveSame) {
+      if (!rosterLiveSame) {
         const changed = diffLiveRosterFields(value, current)
         if (Object.keys(changed).length > 0 && current.ready) roster.set({ ...current, ...changed })
+        if (value.liveKey !== undefined && current.ready) appliedRosterLiveKey = value.liveKey
       }
       return liveChanged
     }
@@ -148,9 +151,11 @@ export function createTeamPull({
       || (hydrated.rooms ?? []).some(room => room?.avatar?.image !== latest.roomsById?.[room.id]?.avatar?.image)
     )
     if (sameState && !avatarsChanged) {
-      if (!liveSame) {
+      const latestRosterLiveSame = appliedRosterLiveKey !== undefined && value.liveKey !== undefined && value.liveKey === appliedRosterLiveKey
+      if (!latestRosterLiveSame) {
         const changed = diffLiveRosterFields(value, latest)
         if (Object.keys(changed).length > 0) roster.set({ ...latest, ...changed })
+        if (value.liveKey !== undefined) appliedRosterLiveKey = value.liveKey
       }
       return liveChanged
     }
@@ -166,6 +171,7 @@ export function createTeamPull({
     if (removed.length > 0) onChatsRemoved?.(removed, latest, indexed)
 
     roster.set(indexed)
+    if (value.liveKey !== undefined) appliedRosterLiveKey = value.liveKey
     persistPrefs(indexed.prefs, storage)
     onHydrated?.(indexed, latest)
     return true
@@ -174,6 +180,8 @@ export function createTeamPull({
   const reset = () => {
     avatarRefs.clear()
     avatarIncomplete = false
+    liveKey = undefined
+    appliedRosterLiveKey = undefined
   }
 
   return { pull, reset, avatarRefs }

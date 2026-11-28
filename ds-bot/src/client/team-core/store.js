@@ -39,12 +39,12 @@ export function createTeamStore({
   surfaceExtra = null,
   initialViewport = typeof window === 'undefined' ? 0 : window.innerWidth,
 } = {}) {
-  migrateStorage()
+  migrateStorage(storage)
   const savedPrefs = readSavedPrefs(storage)
-  const unreadStore = sharedMap(STORAGE.unread)
-  const reactionStore = sharedMap(STORAGE.reactions)
+  const unreadStore = sharedMap(STORAGE.unread, storage)
+  const reactionStore = sharedMap(STORAGE.reactions, storage)
   // When each conversation was last left; a visit compares new turns against it.
-  const seenStore = sharedMap(STORAGE.seen)
+  const seenStore = sharedMap(STORAGE.seen, storage)
   let seenAt = seenStore.read()
 
   const roster = createSource({ ...EMPTY_ROSTER, prefs: savedPrefs })
@@ -81,6 +81,8 @@ export function createTeamStore({
     goalOpen: null,
     approvalOpen: null,
     inbox: false,
+    chatCovered: false,
+    messageJump: null,
     ...(extraUi ?? {}),
   })
 

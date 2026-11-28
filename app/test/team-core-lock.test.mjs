@@ -748,3 +748,45 @@ test('behavior lock: landOn and recoverOpening honor navSeq and follow part roll
     stop()
   }
 })
+
+test('behavior lock: desktop ui defaults, cross-window storage sync, and setChatCovered parity on both hosts', async () => {
+  const callHandler = async (endpoint) => (endpoint === 'state' ? makeRealHostState({ revision: 1 }) : {})
+  const d = await bootDesktop({ callHandler })
+  const p = await bootPlugin({ callHandler })
+  const stop = d.team.start()
+  try {
+    await tick()
+    await tick()
+
+    // Desktop ui initial keys match shared team-core schema.
+    const ui = d.team.snapshots.ui()
+    for (const key of ['taskDeck', 'paste', 'panelYield', 'leftDrawer', 'bootFailed', 'goalCompose', 'goalOpen', 'approvalOpen', 'inbox', 'chatCovered', 'messageJump']) {
+      assert.equal(Object.hasOwn(ui, key), true, `desktop ui must initialize ${key}`)
+    }
+
+    // setChatCovered updates ui.chatCovered on both hosts and keeps covered replies unread on desktop.
+    d.team.actions.setChatCovered(true)
+    assert.equal(d.team.snapshots.ui().chatCovered, true)
+    d.emitFeed('message', { sessionId: 'bot-a-p2', item: { kind: 'bot', text: 'while covered', seq: 5, turn: 0, time: 100 } })
+    assert.equal(d.team.snapshots.status().get('bot-a-p2')?.completionUnread, true)
+    d.team.actions.setChatCovered(false)
+    assert.equal(d.team.snapshots.status().get('bot-a-p2')?.completionUnread, false)
+
+    p.face.actions.setChatCovered(true)
+    assert.equal(p.face.hooks.ui.getSnapshot().chatCovered, true)
+    p.face.actions.setChatCovered(false)
+    assert.equal(p.face.hooks.ui.getSnapshot().chatCovered, false)
+
+    // Cross-window storage sync updates unread and reactions on desktop.
+    d.kv.set('ds-bot:unread', JSON.stringify({ 'bot-b': true }))
+    d.fireWindowEvent('storage', { key: 'ds-bot:unread' })
+    assert.deepEqual(d.team.snapshots.ui().unread, { 'bot-b': true })
+
+    d.kv.set('ds-bot:reactions', JSON.stringify({ 'bot-a:0': { 0: ['❤️'] } }))
+    d.fireWindowEvent('storage', { key: 'ds-bot:reactions' })
+    assert.deepEqual(d.team.snapshots.ui().reactions, { 'bot-a:0': { 0: ['❤️'] } })
+  } finally {
+    stop()
+    p.dispose()
+  }
+})
