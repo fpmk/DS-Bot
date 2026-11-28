@@ -45,6 +45,8 @@ const REPORTED_TOOL_CALLS_MAX = 1_000
 // {type:'done',reason,usage?} | {type:'error',error} | {type:'usage',usage} |
 // {type:'context',used?,size?} (how full the CLI's own context is) |
 // {type:'compaction',status:'started'|'completed'|'failed'}
+const modeRefused = (name, preset) => Object.assign(new Error(`${name} did not switch to a ${preset} mode, so the turn did not start. Pick a permission preset for this Session.`), { code: 'LOCAL_AGENT_MODE' })
+
 export class AcpEngine {
   constructor(route, engine, { findExecutable, defaultEfforts = new Map(), sessionEfforts, cancelAckTimeoutMs = CANCEL_ACK_TIMEOUT_MS, onListedUpdate, catalog } = {}) {
     this.route = route
@@ -264,6 +266,7 @@ export class AcpEngine {
     }
     const session = [...this.sessions.values()].find(entry => entry.acpSessionId === params?.sessionId)
     if (session === undefined) return
+    this.noteMode(session, method, params?.update)
     if (session.promptTurn?.cancelled) return
     // Devin CLI 3000.12 reports its compaction this way, not as compaction_update.
     if (method === '_cognition.ai/compaction') {
@@ -561,7 +564,15 @@ export class AcpEngine {
       session.models = listed.models
       // The preset maps to a mode only once the agent has listed its own.
       const mode = acpMode(preset, session.modes, this.engine.modes)
-      if (mode !== undefined) await this.setOption(session, 'mode', mode).catch(() => {})
+      session.modeId = configOptionsOf(reply?.configOptions ?? [], 'mode')?.currentValue ?? reply?.modes?.currentModeId
+      const applied = mode !== undefined && await this.setOption(session, 'mode', mode, { strict: true }).then(() => session.modeId === mode, () => false)
+      session.requiredPreset = openArgs.requiredPreset
+      // A required mode the agent does not take fails the turn: its own mode may
+      // allow more than the Session does.
+      if (openArgs.requiredPreset?.() !== undefined && !applied) {
+        if (this.caps.close) await peer.request('session/close', { sessionId: session.acpSessionId }, { timeout: 15_000 }).catch(() => {})
+        throw modeRefused(this.engine.name, preset)
+      }
       // A model the agent does not take fails the turn: going on would answer with a
       // model the user did not pick.
       const modelKey = model !== undefined && model !== 'default' ? model : ''
@@ -594,18 +605,23 @@ export class AcpEngine {
     }
   }
 
-  async setOption(session, category, value) {
+  async setOption(session, category, value, { strict = false } = {}) {
     const worker = this.workerOf(session)
-    if (worker !== undefined && worker !== this) return worker.setOption(session, category, value)
+    if (worker !== undefined && worker !== this) return worker.setOption(session, category, value, { strict })
     const peer = await this.ensure()
+    // A bare acknowledgement counts only if no mode notice came since this request went out.
+    const onReplySince = (notices = session.modeNotices ?? 0) => (result, error) => {
+      if (error === undefined) this.modeFromReply(session, result, category === 'mode' && (session.modeNotices ?? 0) === notices ? value : undefined)
+    }
+    const onReply = onReplySince()
     const option = configOptionsOf(session.configOptions ?? [], category)
     if (category === 'model' && option === undefined && !this.hasModelConfig && (session.models?.length ?? 0) > 0) {
-      await peer.request('session/set_model', { sessionId: session.acpSessionId, modelId: value }, { timeout: 15_000 })
+      await peer.request('session/set_model', { sessionId: session.acpSessionId, modelId: value }, { timeout: 15_000, onReply })
       return
     }
     try {
       const configId = option?.id ?? category
-      const reply = await peer.request('session/set_config_option', { sessionId: session.acpSessionId, configId, value }, { timeout: 15_000 })
+      const reply = await peer.request('session/set_config_option', { sessionId: session.acpSessionId, configId, value }, { timeout: 15_000, onReply })
       if (Array.isArray(reply?.configOptions)) {
         session.configOptions = reply.configOptions
         this.remember(reply)
@@ -614,11 +630,52 @@ export class AcpEngine {
     } catch (error) {
       // Agents from before configOptions take model or mode via the legacy request.
       if (category === 'model' && option === undefined && !this.hasModelConfig) {
-        await peer.request('session/set_model', { sessionId: session.acpSessionId, modelId: value }, { timeout: 15_000 })
+        await peer.request('session/set_model', { sessionId: session.acpSessionId, modelId: value }, { timeout: 15_000, onReply })
         return
       }
       if (category !== 'mode') throw error
-      await peer.request('session/set_mode', { sessionId: session.acpSessionId, modeId: value }, { timeout: 15_000 }).catch(() => {})
+      await peer.request('session/set_mode', { sessionId: session.acpSessionId, modeId: value }, { timeout: 15_000, onReply: onReplySince() }).catch((modeError) => { if (strict) throw modeError })
+    }
+  }
+
+  // The CLI may switch its own mode mid-session: a Session that requires one gets it
+  // back before every prompt; the send site checks it held.
+  async holdMode(session) {
+    for (let attempt = 0; attempt < 2 && !this.modeHeld(session); attempt++) {
+      const mode = acpMode(session.requiredPreset(), session.modes, this.engine.modes)
+      if (mode === undefined) break
+      await this.setOption(session, 'mode', mode, { strict: true }).catch(() => {})
+    }
+  }
+
+  modeHeld(session) {
+    const required = session.requiredPreset?.()
+    return required === undefined || (session.modeId !== undefined && acpMode(required, [session.modeId], this.engine.modes) !== undefined)
+  }
+
+  // Replies and notices set the mode in the order they arrive. A reply that names
+  // the mode is newest; a bare acknowledgement counts only when no notice came
+  // since the switch was asked for.
+  modeFromReply(session, result, asked) {
+    const reported = configOptionsOf(Array.isArray(result?.configOptions) ? result.configOptions : [], 'mode')?.currentValue
+    if (reported !== undefined || asked !== undefined) this.setModeId(session, reported ?? asked)
+  }
+
+  // Mode notices count even after a cancel: the next prompt checks what they report.
+  noteMode(session, method, update) {
+    if (method !== 'session/update') return
+    const option = update?.sessionUpdate === 'config_option_update' && Array.isArray(update.configOptions) ? configOptionsOf(update.configOptions, 'mode') : undefined
+    if (option === undefined && update?.sessionUpdate !== 'current_mode_update') return
+    session.modeNotices = (session.modeNotices ?? 0) + 1
+    this.setModeId(session, option === undefined ? update.currentModeId : option.currentValue)
+  }
+
+  setModeId(session, modeId) {
+    session.modeId = modeId
+    // A CLI that leaves a required mode mid-turn has the turn stopped, not run on.
+    if (session.running && session.promptTurn?.cancelled !== true && session.promptTurn?.replied !== true && !this.modeHeld(session)) {
+      session.push({ type: 'error', error: modeRefused(this.engine.name, session.requiredPreset()) })
+      this.cancel(session)
     }
   }
 
@@ -675,7 +732,10 @@ export class AcpEngine {
         session.push({ type: 'effort', defaultEffort: session.defaultEffort, effort: undefined })
       }
     }
+    await this.holdMode(session)
     signal?.throwIfAborted()
+    // Checked here, with nothing awaited before the send: the mode is the one it goes out in.
+    if (!this.modeHeld(session)) throw modeRefused(this.engine.name, session.requiredPreset())
     const turn = session.promptTurn = {
       cancelled: false,
       controller: new AbortController(),
@@ -689,7 +749,7 @@ export class AcpEngine {
     const onAbort = () => { turn.cancelled = true }
     signal?.addEventListener('abort', onAbort, { once: true })
     session.running = true
-    const reply = session.pendingPrompt = peer.request('session/prompt', { sessionId: session.acpSessionId, prompt: acpPrompt(blocks) }, { signal: turn.controller.signal, timeout: 0 })
+    const reply = session.pendingPrompt = peer.request('session/prompt', { sessionId: session.acpSessionId, prompt: acpPrompt(blocks) }, { signal: turn.controller.signal, timeout: 0, onReply: () => { turn.replied = true } })
     reply.then(
       (result) => {
         if (turn.cancelled) return

@@ -630,8 +630,9 @@ export function install(rt) {
     const permService = serviceOf(ctx, 'permissionPresets')
     if (permService === undefined) throw refused('Permissions are not available on this host')
     // Validate preset name against DSH's registry before touching the session.
+    let spec
     try {
-      permService.resolve(preset)
+      spec = permService.resolve(preset)
     } catch (error) {
       throw invalid(error?.message || `Unknown permission preset "${preset}"`)
     }
@@ -645,6 +646,9 @@ export function install(rt) {
     } else {
       permService.set(agent.session, preset)
     }
+    // A local agent CLI took its permission mode when it opened: a tighter preset
+    // restarts it now; full access waits for the next turn to reopen it.
+    if (!(spec?.sandbox === 'danger-full-access' && spec?.approval === 'never')) await rt.closeLocalAgentSession?.(sessionId, 'the permission mode changed')
     notify()
     return await readControls(sessionId, signal)
   }

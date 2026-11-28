@@ -95,6 +95,15 @@ function runTurn(thread, turnId, text, effort, images = []) {
     notice('turn/completed', { threadId: thread.id, turn: { id: turnId, status: 'completed' } })
     return
   }
+  // A grant other than plain accept, listed ahead of the refusal.
+  if (text.includes('amend-ask')) {
+    void ask('item/commandExecution/requestApproval', { threadId: thread.id, turnId, reason: 'amend approval', availableDecisions: ['acceptWithExecpolicyAmendment', 'accept', 'cancel'] }).then((answer) => {
+      notice('item/completed', { threadId: thread.id, turnId, item: { id: 'i1', type: 'agentMessage', text: `decision: ${JSON.stringify(answer?.result?.decision)}` } })
+      thread.turn = undefined
+      notice('turn/completed', { threadId: thread.id, turn: { id: turnId, status: 'completed' } })
+    })
+    return
+  }
   if (text.includes('hold-ask')) {
     void ask('item/commandExecution/requestApproval', { threadId: thread.id, turnId, reason: 'hold approval', availableDecisions: ['accept', 'decline'] })
     return

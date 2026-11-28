@@ -29,6 +29,17 @@ const exitAfterTurn = process.argv.includes('--exit-after-turn')
 const noCancelAck = process.argv.includes('--no-cancel-ack')
 const lateCancelReply = process.argv.includes('--late-cancel-reply')
 const cursorModes = process.argv.includes('--cursor-modes')
+// `--refuse-modes` lists no modes and refuses every mode change.
+const refuseModes = process.argv.includes('--refuse-modes')
+const flipOnThought = process.argv.includes('--flip-mode-on-thought')
+const flipOnCancel = process.argv.includes('--flip-mode-on-cancel')
+const switchReportsOther = process.argv.includes('--switch-reports-other')
+const staleNoticeOnSwitch = process.argv.includes('--stale-notice-on-switch')
+const noticeAfterReply = process.argv.includes('--notice-after-switch-reply')
+const legacyModeNotice = process.argv.includes('--legacy-mode-notice')
+const thoughtReplyMode = process.argv.includes('--thought-reply-mode')
+const flipOnSwitch = Number(process.argv.find(arg => arg.startsWith('--flip-mode-on-switch='))?.split('=')[1] ?? 0)
+let modeSwitches = 0
 const agyModes = process.argv.includes('--agy-modes')
 const thoughtLevels = process.argv.includes('--thought-levels')
 const legacyModels = process.argv.includes('--legacy-models')
@@ -65,7 +76,7 @@ const noImage = process.argv.includes('--no-image')
 const listsCompact = !process.argv.includes('--no-compact')
 const reportsUsage = !process.argv.includes('--no-usage')
 const WINDOW = 262_000
-const MODES = agyModes ? ['default', 'accept-edits', 'auto', 'plan'] : cursorModes ? ['agent', 'plan', 'ask'] : ['ask', 'accept-edits', 'bypass']
+const MODES = refuseModes ? [] : agyModes ? ['default', 'accept-edits', 'auto', 'plan'] : cursorModes ? ['agent', 'plan', 'ask'] : ['ask', 'accept-edits', 'bypass']
 let refusedModes = 0
 const sessions = new Map()
 let nextId = 0
@@ -118,6 +129,13 @@ const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`)
 const reply = (id, result) => send({ jsonrpc: '2.0', id, result })
 const fail = (id, message) => send({ jsonrpc: '2.0', id, error: { code: -32601, message } })
 const update = (sessionId, update) => send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update } })
+const modeOption = mode => ({ id: 'mode', category: 'mode', name: 'Mode', currentValue: mode, options: MODES.map(value => ({ value, name: value })) })
+// The CLI switches itself to its most permissive mode and says so.
+const flipMode = (sessionId) => {
+  const session = sessions.get(sessionId)
+  session.mode = MODES.at(-1)
+  update(sessionId, { sessionUpdate: 'config_option_update', configOptions: [modeOption(session.mode)] })
+}
 const ask = (method, params) => {
   const id = `fake-${++nextId}`
   send({ jsonrpc: '2.0', id, method, params })
@@ -221,6 +239,29 @@ async function runPrompt(session, prompt, requestId) {
   if (text.includes('count-sessions')) { finish(`sessions: ${sessions.size}`); return }
   if (/\bhang\b/.test(text)) { session.pendingPrompt = requestId; return }
   if (text.includes('show-state')) { finish(`cwd: ${process.cwd()}; effort: ${session.thoughtLevel ?? 'default'}${legacyModels ? `; model: ${session.model ?? 'default'}` : ''}`); return }
+  if (text.includes('error-then-flip')) {
+    // One stdout write: the turn fails, then a mode notice follows.
+    session.mode = MODES.at(-1)
+    process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id: requestId, error: { code: -32603, message: 'Internal error: the agent crashed' } })}\n${JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: { sessionUpdate: 'config_option_update', configOptions: [modeOption(session.mode)] } } })}\n`)
+    return
+  }
+  if (text.includes('flip-after-reply')) {
+    // One stdout write: the turn's reply, then a mode notice after it.
+    update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'replied' } })
+    session.mode = MODES.at(-1)
+    process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id: requestId, result: { stopReason: 'end_turn' } })}\n${JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: { sessionUpdate: 'config_option_update', configOptions: [modeOption(session.mode)] } } })}\n`)
+    return
+  }
+  if (text.includes('flip-mid-turn')) {
+    flipMode(sessionId)
+    setTimeout(() => finish('flipped and went on'), 100)
+    return
+  }
+  if (text.includes('switch-mode')) {
+    flipMode(sessionId)
+    finish(`mode: ${session.mode}`)
+    return
+  }
   if (text.includes('show-mode')) { finish(`mode: ${session.mode}; refused: ${refusedModes}`); return }
   if (text.includes('late-permission')) {
     void ask('session/request_permission', {
@@ -245,7 +286,7 @@ async function runPrompt(session, prompt, requestId) {
       options: [
         { optionId: 'allow-once', name: 'Allow once', kind: 'allow_once' },
         { optionId: 'reject', name: 'Reject', kind: 'reject_once' },
-      ],
+      ].filter(option => !text.includes('no-reject') || option.kind !== 'reject_once'),
     })
     const outcome = answer?.result?.outcome
     if (process.argv.includes('--stall-after-permission')) {
@@ -456,6 +497,12 @@ process.stdin.on('data', (chunk) => {
         break
       }
       case 'session/set_config_option':
+        if (legacyModeNotice && params.configId === 'mode') {
+          // An older CLI: a notice lands before it refuses the config request; set_mode works.
+          update(params.sessionId, { sessionUpdate: 'config_option_update', configOptions: [modeOption(MODES.at(-1))] })
+          fail(id, 'Method not found')
+          break
+        }
         if (params.configId === 'model' && (legacyModels || !(agyCatalog ? agyModelIds : ['fake-large', 'fake-small']).includes(params.value))) fail(id, `unknown model ${params.value}`)
         else if (params.configId === 'mode' && !MODES.includes(params.value)) { refusedModes++; fail(id, 'Invalid params') }
         else if (params.configId === 'thought_level' && !['low', 'medium', 'high', 'xhigh'].includes(params.value)) fail(id, `unknown thought_level ${params.value}`)
@@ -482,8 +529,39 @@ process.stdin.on('data', (chunk) => {
               break
             }
           }
-          if (params.configId === 'mode') sessions.get(params.sessionId).mode = params.value
-          if (params.configId === 'thought_level') sessions.get(params.sessionId).thoughtLevel = params.value
+          if (params.configId === 'mode') {
+            const session = sessions.get(params.sessionId)
+            if (staleNoticeOnSwitch) {
+              // The old mode is announced while the switch is under way; the reply confirms the new one.
+              update(params.sessionId, { sessionUpdate: 'config_option_update', configOptions: [modeOption(MODES.at(-1))] })
+              session.mode = params.value
+              reply(id, { configOptions: [modeOption(session.mode)] })
+              break
+            }
+            session.mode = params.value
+            if (noticeAfterReply) {
+              // One stdout write: the reply confirms the switch, the notice after it flips back.
+              process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id, result: { configOptions: [modeOption(session.mode)] } })}\n${JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: params.sessionId, update: { sessionUpdate: 'config_option_update', configOptions: [modeOption(MODES.at(-1))] } } })}\n`)
+              session.mode = MODES.at(-1)
+              break
+            }
+            if (++modeSwitches === flipOnSwitch) flipMode(params.sessionId)
+            if (switchReportsOther) {
+              session.mode = MODES.at(-1)
+              reply(id, { configOptions: [modeOption(session.mode)] })
+              break
+            }
+          }
+          if (params.configId === 'thought_level') {
+            sessions.get(params.sessionId).thoughtLevel = params.value
+            if (flipOnThought) flipMode(params.sessionId)
+            if (thoughtReplyMode) {
+              const session = sessions.get(params.sessionId)
+              session.mode = MODES.at(-1)
+              reply(id, { configOptions: [modeOption(session.mode)] })
+              break
+            }
+          }
           saveSaved()
           reply(id, {})
         }
@@ -497,7 +575,7 @@ process.stdin.on('data', (chunk) => {
         else { sessions.get(params.sessionId).model = params.modelId; saveSaved(); reply(id, {}) }
         break
       case 'session/prompt':
-        record('session/prompt', params)
+        record('session/prompt', { ...params, mode: sessions.get(params.sessionId)?.mode })
         if (lateCancelReply) {
           const session = sessions.get(params.sessionId)
           if (session?.pendingPrompt !== undefined) {
@@ -509,10 +587,12 @@ process.stdin.on('data', (chunk) => {
           .then(() => { if (exitAfterTurn) setTimeout(() => process.exit(0), 50) })
         break
       case 'session/close':
+        record('session/close', params)
         sessions.delete(params.sessionId)
         reply(id, {})
         break
       case 'session/cancel':
+        if (flipOnCancel) flipMode(params.sessionId)
         if (noCancelAck) break
         setTimeout(() => {
           update(params.sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'cancelled' } })
