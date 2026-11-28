@@ -12,6 +12,7 @@ import {
 } from '../src/client/team-core/index.js'
 import { sectionFoldWrites } from '../src/client/team-actions.js'
 import { readRescuedForChat } from '../src/client/question-draft.js'
+import { legacyKeys, STORAGE } from '../src/client/storage.js'
 
 function makeStorage(initial = {}) {
   const map = new Map(Object.entries(initial))
@@ -258,4 +259,178 @@ test('team-core pull preserves question drafts for rescue when session recovery 
   assert.deepEqual(removedLog.length, 1)
   assert.equal(removedLog[0].includes('bot-a'), true)
   assert.equal(removedLog[0].includes('bot-a-p3'), true)
+})
+
+test('team-core pull does not drop live roster fields on overlapping pulls while avatar hydration is pending', async () => {
+  const storage = makeStorage()
+  const store = createTeamStore({ storage })
+  const slowHydrate = Promise.withResolvers()
+  let hydrateCount = 0
+  const avatarRefs = {
+    hydrate: async (state) => {
+      hydrateCount += 1
+      if (hydrateCount === 1) return { state, incomplete: true }
+      if (hydrateCount === 2) {
+        await slowHydrate.promise
+        return { state, incomplete: false }
+      }
+      return { state, incomplete: false }
+    },
+    clear: () => {},
+  }
+  let callNum = 0
+  const { pull } = createTeamPull({
+    call: async () => {
+      callNum += 1
+      if (callNum === 1) {
+        return {
+          revision: 1,
+          modelsKey: 'm1',
+          liveKey: 'lk-1',
+          readOnly: null,
+          inbox: null,
+          bots: [{ id: 'bot-a', sessionId: 'bot-a', parts: ['bot-a'] }],
+          rooms: [],
+          agents: [],
+        }
+      }
+      return {
+        revision: 1,
+        modelsKey: 'm1',
+        liveKey: 'lk-2',
+        readOnly: 'locked',
+        inbox: { unread: 2 },
+        bots: [{ id: 'bot-a', sessionId: 'bot-a', parts: ['bot-a'] }],
+        rooms: [],
+        agents: [],
+      }
+    },
+    store,
+    storage,
+    avatarRefs,
+  })
+
+  // Initial pull leaves avatarIncomplete = true at revision 1, liveKey lk-1.
+  await pull()
+  assert.equal(store.roster.getSnapshot().readOnly, null)
+
+  // Pull #1 receives liveKey lk-2 and stalls inside avatarRefs.hydrate().
+  const p1 = pull()
+  await new Promise(resolve => setImmediate(resolve))
+  // Pull #2 starts concurrently, hydrates immediately with sameState && !avatarsChanged.
+  const p2 = pull()
+  await p2
+  slowHydrate.resolve()
+  await p1
+
+  // Live roster fields MUST be applied (never skipped due to premature liveKey advance).
+  assert.equal(store.roster.getSnapshot().readOnly, 'locked')
+  assert.deepEqual(store.roster.getSnapshot().inbox, { unread: 2 })
+})
+
+test('team-core store uses injected storage for migration, sharedMap writes, storage sync events, and pagehide visits', () => {
+  const legacyUnreadKey = legacyKeys(STORAGE.unread)[0]
+  const storage = makeStorage({
+    [legacyUnreadKey]: JSON.stringify({ 'bot-legacy': true }),
+  })
+  const store = createTeamStore({ storage })
+  store.roster.set(indexRoster({
+    revision: 1,
+    bots: [{ id: 'bot-a', sessionId: 'bot-a-p2', parts: ['bot-a', 'bot-a-p2'] }],
+    rooms: [],
+  }))
+
+  // Legacy key migrated inside injected storage and read into ui.unread.
+  assert.equal(store.ui.getSnapshot().unread['bot-legacy'], true)
+  assert.equal(storage.getItem(legacyUnreadKey), null)
+
+  // Writes go to injected storage.
+  store.writeUnread('bot-a', true)
+  assert.equal(JSON.parse(storage.getItem('ds-bot:unread'))['bot-a'], true)
+  store.toggleReaction('msg-1', 0, '👍')
+  assert.deepEqual(JSON.parse(storage.getItem('ds-bot:reactions'))['msg-1']['0'], ['👍'])
+
+  // attachWindowListeners syncs unread, reactions, seen, rescuedDrafts and records visits on pagehide.
+  const listeners = new Map()
+  const fakeWin = {
+    addEventListener: (type, fn) => { listeners.set(type, fn) },
+    removeEventListener: (type, fn) => { if (listeners.get(type) === fn) listeners.delete(type) },
+  }
+  const detach = store.attachWindowListeners(fakeWin)
+  try {
+    store.beginVisit('bot-a-p2')
+    listeners.get('pagehide')()
+    const seenAfterHide = JSON.parse(storage.getItem('ds-bot:seen'))
+    assert.equal(typeof seenAfterHide['bot-a'], 'number')
+
+    // Simulate another window updating unread, reactions, seen, and rescuedDrafts.
+    storage.setItem('ds-bot:unread', JSON.stringify({ 'bot-other': true }))
+    listeners.get('storage')({ key: 'ds-bot:unread', storageArea: storage })
+    assert.deepEqual(store.ui.getSnapshot().unread, { 'bot-other': true })
+
+    storage.setItem('ds-bot:reactions', JSON.stringify({ 'msg-2': { 0: ['🔥'] } }))
+    listeners.get('storage')({ key: 'ds-bot:reactions', storageArea: storage })
+    assert.deepEqual(store.ui.getSnapshot().reactions, { 'msg-2': { 0: ['🔥'] } })
+
+    const futureSeen = Date.now() + 60_000
+    storage.setItem('ds-bot:seen', JSON.stringify({ 'bot-a': futureSeen }))
+    listeners.get('storage')({ key: 'ds-bot:seen', storageArea: storage })
+    store.beginVisit('bot-a-p2')
+    assert.equal(store.ui.getSnapshot().visits['bot-a-p2']?.seen, futureSeen)
+
+    storage.setItem('ds-bot:rescued-drafts', JSON.stringify({ 'bot-a': 'rescued from tab 2' }))
+    listeners.get('storage')({ key: 'ds-bot:rescued-drafts', storageArea: storage })
+    assert.equal(readRescuedForChat(store.questionDrafts.rescued.getSnapshot(), 'bot-a', 'bot-a-p2'), 'rescued from tab 2')
+  } finally {
+    detach()
+  }
+  assert.equal(listeners.size, 0)
+})
+
+test('team-core feed controller start/stop is idempotent across duplicate starts and respects chatCovered by default', async () => {
+  const storage = makeStorage()
+  const store = createTeamStore({ storage })
+  store.roster.set(indexRoster({
+    revision: 1,
+    bots: [{ id: 'b1', sessionId: 'b1', parts: ['b1'] }],
+    rooms: [],
+  }))
+  const sessionStore = createSessionStore({ store })
+  const openCalls = []
+  const closedCalls = []
+  const feed = createFeedController({
+    store,
+    sessionStore,
+    openFeed: (cb) => {
+      const idx = openCalls.length
+      openCalls.push(cb)
+      return () => { closedCalls.push(idx) }
+    },
+    reconnectNoticeMs: 25,
+  })
+
+  const stop1 = feed.start()
+  // Arm lostTimer on run #1, then immediately start run #2 without calling stop1().
+  openCalls[0]('lost', {})
+  const stop2 = feed.start()
+  try {
+    // Run #1's feed must have been closed when run #2 started.
+    assert.deepEqual(closedCalls, [0])
+    // Calling stale stop1() must NOT stop run #2.
+    stop1()
+    assert.deepEqual(closedCalls, [0])
+
+    // Waiting past run #1's lostTimer must NOT flip run #2 to reconnecting.
+    await new Promise(resolve => setTimeout(resolve, 40))
+    assert.equal(sessionStore.connection.getSnapshot().status, 'connected')
+
+    // Default isCovered treats ui.chatCovered === true as covered so active replies stay unread.
+    sessionStore.show('b1')
+    store.ui.set(s => ({ ...s, chatCovered: true }))
+    openCalls[1]('message', { sessionId: 'b1', item: { kind: 'bot', text: 'covered reply', seq: 1, turn: 0, time: 100 } })
+    assert.equal(sessionStore.status.getSnapshot().get('b1')?.completionUnread, true)
+  } finally {
+    stop2()
+  }
+  assert.deepEqual(closedCalls, [0, 1])
 })

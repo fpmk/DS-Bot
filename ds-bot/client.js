@@ -24087,11 +24087,11 @@ function createTeamStore({
   surfaceExtra = null,
   initialViewport = typeof window === "undefined" ? 0 : window.innerWidth
 } = {}) {
-  migrateStorage();
+  migrateStorage(storage);
   const savedPrefs = readSavedPrefs(storage);
-  const unreadStore = sharedMap(STORAGE.unread);
-  const reactionStore = sharedMap(STORAGE.reactions);
-  const seenStore = sharedMap(STORAGE.seen);
+  const unreadStore = sharedMap(STORAGE.unread, storage);
+  const reactionStore = sharedMap(STORAGE.reactions, storage);
+  const seenStore = sharedMap(STORAGE.seen, storage);
   let seenAt = seenStore.read();
   const roster = createSource({ ...EMPTY_ROSTER, prefs: savedPrefs });
   const botCompletions = createSource({});
@@ -24489,6 +24489,7 @@ function createTeamPull({
   let applied = 0;
   let avatarIncomplete = false;
   let liveKey;
+  let appliedRosterLiveKey;
   let activityKey = "{}";
   let workKey = "";
   let computerKey = "{}";
@@ -24499,13 +24500,13 @@ function createTeamPull({
     const value = await call2("state", {
       since,
       models: known.modelsKey ?? "",
-      live: liveKey,
+      live: appliedRosterLiveKey,
       locale: language(),
       avatars: "ref"
     });
     if (order < applied) return false;
     applied = order;
-    const prevLiveKey = liveKey;
+    const prevLiveKey = appliedRosterLiveKey;
     const liveSame = liveKey !== void 0 && value.liveKey !== void 0 && value.liveKey === liveKey;
     if (value.liveKey !== void 0) liveKey = value.liveKey;
     if (!liveSame) {
@@ -24535,10 +24536,12 @@ function createTeamPull({
     }
     const current2 = roster.getSnapshot();
     const liveChanged = value.liveKey !== void 0 && value.liveKey !== prevLiveKey;
+    const rosterLiveSame = appliedRosterLiveKey !== void 0 && value.liveKey !== void 0 && value.liveKey === appliedRosterLiveKey;
     if (value.unchanged || !avatarIncomplete && value.revision === current2.revision && value.modelsKey === current2.modelsKey) {
-      if (!liveSame) {
+      if (!rosterLiveSame) {
         const changed = diffLiveRosterFields(value, current2);
         if (Object.keys(changed).length > 0 && current2.ready) roster.set({ ...current2, ...changed });
+        if (value.liveKey !== void 0 && current2.ready) appliedRosterLiveKey = value.liveKey;
       }
       return liveChanged;
     }
@@ -24549,9 +24552,11 @@ function createTeamPull({
     const sameState = hydrated.revision === latest.revision && hydrated.modelsKey === latest.modelsKey && latest.ready;
     const avatarsChanged = sameState && ((hydrated.bots ?? []).some((bot) => bot?.avatar?.image !== latest.byId?.[bot.id]?.avatar?.image) || (hydrated.rooms ?? []).some((room2) => room2?.avatar?.image !== latest.roomsById?.[room2.id]?.avatar?.image));
     if (sameState && !avatarsChanged) {
-      if (!liveSame) {
+      const latestRosterLiveSame = appliedRosterLiveKey !== void 0 && value.liveKey !== void 0 && value.liveKey === appliedRosterLiveKey;
+      if (!latestRosterLiveSame) {
         const changed = diffLiveRosterFields(value, latest);
         if (Object.keys(changed).length > 0) roster.set({ ...latest, ...changed });
+        if (value.liveKey !== void 0) appliedRosterLiveKey = value.liveKey;
       }
       return liveChanged;
     }
@@ -24563,6 +24568,7 @@ function createTeamPull({
     const removed = collectRemovedChatIds(latest, indexed);
     if (removed.length > 0) onChatsRemoved?.(removed, latest, indexed);
     roster.set(indexed);
+    if (value.liveKey !== void 0) appliedRosterLiveKey = value.liveKey;
     persistPrefs(indexed.prefs, storage);
     onHydrated?.(indexed, latest);
     return true;
@@ -24570,6 +24576,8 @@ function createTeamPull({
   const reset = () => {
     avatarRefs.clear();
     avatarIncomplete = false;
+    liveKey = void 0;
+    appliedRosterLiveKey = void 0;
   };
   return { pull, reset, avatarRefs };
 }
@@ -28779,44 +28787,45 @@ function createFeedController({
     }
     chat.emit(event, data);
   };
-  let stopped = false;
+  let activeRun = 0;
+  let activeStop = null;
   let lostTimer;
   let lostSince = 0;
   let closeFeed = () => {
   };
-  const clearLost = () => {
+  const clearLostTimer = () => {
     if (lostTimer !== void 0) {
       clearTimeout(lostTimer);
       lostTimer = void 0;
     }
     lostSince = 0;
+  };
+  const clearLost = () => {
+    clearLostTimer();
     if (connection.getSnapshot().status !== "connected") {
       connection.set({ status: "connected", error: null, code: null });
     }
   };
-  const noteLost = () => {
-    if (stopped || lostSince > 0 || connection.getSnapshot().status === "error") return;
+  const noteLost = (run2) => {
+    if (activeRun !== run2 || lostSince > 0 || connection.getSnapshot().status === "error") return;
     lostSince = Date.now();
     lostTimer = setTimeout(() => {
+      if (activeRun !== run2) return;
       lostTimer = void 0;
-      if (!stopped && lostSince > 0) {
+      if (lostSince > 0) {
         connection.set({ status: "reconnecting", error: null, code: null });
       }
     }, reconnectNoticeMs);
   };
-  const handleFeedEvent = (event, data) => {
-    if (stopped) return;
+  const makeHandler = (run2) => (event, data) => {
+    if (activeRun !== run2) return;
     if (event === "lost") {
-      noteLost();
+      noteLost(run2);
       onFeed(event, data);
       return;
     }
     if (event === "error" && data?.fatal === true) {
-      if (lostTimer !== void 0) {
-        clearTimeout(lostTimer);
-        lostTimer = void 0;
-      }
-      lostSince = 0;
+      clearLostTimer();
       connection.set({ status: "error", error: data?.message ?? null, code: data?.code ?? null });
       onFeed(event, data);
       return;
@@ -28830,34 +28839,34 @@ function createFeedController({
     }
     onFeed(event, data);
   };
-  const connect = () => {
+  const connect = (run2) => {
     closeFeed();
-    closeFeed = openFeed(handleFeedEvent);
+    closeFeed = openFeed(makeHandler(run2));
   };
   const start = () => {
-    stopped = false;
-    connect();
-    return () => {
-      stopped = true;
-      if (lostTimer !== void 0) {
-        clearTimeout(lostTimer);
-        lostTimer = void 0;
-      }
-      lostSince = 0;
+    activeStop?.();
+    const run2 = ++activeRun;
+    clearLostTimer();
+    connect(run2);
+    const stop = () => {
+      if (activeRun !== run2) return;
+      activeRun += 1;
+      activeStop = null;
+      clearLostTimer();
       closeFeed();
       closeFeed = () => {
       };
     };
+    activeStop = stop;
+    return stop;
   };
   const restart = () => {
-    if (stopped) return;
-    if (lostTimer !== void 0) {
-      clearTimeout(lostTimer);
-      lostTimer = void 0;
-    }
+    if (activeStop === null) return;
+    const run2 = activeRun;
+    clearLostTimer();
     lostSince = Date.now();
     connection.set({ status: "reconnecting", error: null, code: null });
-    connect();
+    connect(run2);
   };
   return { onFeed, start, restart };
 }
@@ -78150,7 +78159,6 @@ function apply(ctx) {
   }, "ds-bot: interface copy lifecycle");
   const sessionStatus = createSessionStatusSource(ctx);
   ctx.effect(() => () => sessionStatus.dispose(), "ds-bot: session status");
-  const PREFS_KEY = STORAGE.prefs;
   const store = createTeamStore({ surfaceExtra: { plain: false } });
   const {
     savedPrefs,
@@ -78463,12 +78471,6 @@ function apply(ctx) {
       const release = releaseTokens;
       releaseTokens = ctx.theme.overrideTokens("ds-bot", shellTokens(themes[id], through ? surfaceColors(themes[id]) : void 0));
       if (typeof release === "function") release();
-      if (snapshot.ready) {
-        try {
-          localStorage.setItem(PREFS_KEY, JSON.stringify({ theme: prefs.theme, accent: prefs.accent, motion: prefs.motion, layout: prefs.layout, effects: prefs.effects, width: prefs.width, flatWidth: prefs.flatWidth, thinking: prefs.thinking, defaultBotModel: prefs.defaultBotModel, enterToSend: prefs.enterToSend }));
-        } catch {
-        }
-      }
     };
     render();
     const offRoster = roster.subscribe(render);

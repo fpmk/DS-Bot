@@ -141,40 +141,45 @@ export function createFeedController({
     chat.emit(event, data)
   }
 
-  let stopped = false
+  let activeRun = 0
+  let activeStop = null
   let lostTimer
   let lostSince = 0
   let closeFeed = () => {}
 
-  const clearLost = () => {
+  const clearLostTimer = () => {
     if (lostTimer !== undefined) { clearTimeout(lostTimer); lostTimer = undefined }
     lostSince = 0
+  }
+
+  const clearLost = () => {
+    clearLostTimer()
     if (connection.getSnapshot().status !== 'connected') {
       connection.set({ status: 'connected', error: null, code: null })
     }
   }
 
-  const noteLost = () => {
-    if (stopped || lostSince > 0 || connection.getSnapshot().status === 'error') return
+  const noteLost = (run) => {
+    if (activeRun !== run || lostSince > 0 || connection.getSnapshot().status === 'error') return
     lostSince = Date.now()
     lostTimer = setTimeout(() => {
+      if (activeRun !== run) return
       lostTimer = undefined
-      if (!stopped && lostSince > 0) {
+      if (lostSince > 0) {
         connection.set({ status: 'reconnecting', error: null, code: null })
       }
     }, reconnectNoticeMs)
   }
 
-  const handleFeedEvent = (event, data) => {
-    if (stopped) return
+  const makeHandler = run => (event, data) => {
+    if (activeRun !== run) return
     if (event === 'lost') {
-      noteLost()
+      noteLost(run)
       onFeed(event, data)
       return
     }
     if (event === 'error' && data?.fatal === true) {
-      if (lostTimer !== undefined) { clearTimeout(lostTimer); lostTimer = undefined }
-      lostSince = 0
+      clearLostTimer()
       connection.set({ status: 'error', error: data?.message ?? null, code: data?.code ?? null })
       onFeed(event, data)
       return
@@ -189,29 +194,35 @@ export function createFeedController({
     onFeed(event, data)
   }
 
-  const connect = () => {
+  const connect = (run) => {
     closeFeed()
-    closeFeed = openFeed(handleFeedEvent)
+    closeFeed = openFeed(makeHandler(run))
   }
 
   const start = () => {
-    stopped = false
-    connect()
-    return () => {
-      stopped = true
-      if (lostTimer !== undefined) { clearTimeout(lostTimer); lostTimer = undefined }
-      lostSince = 0
+    activeStop?.()
+    const run = ++activeRun
+    clearLostTimer()
+    connect(run)
+    const stop = () => {
+      if (activeRun !== run) return
+      activeRun += 1
+      activeStop = null
+      clearLostTimer()
       closeFeed()
       closeFeed = () => {}
     }
+    activeStop = stop
+    return stop
   }
 
   const restart = () => {
-    if (stopped) return
-    if (lostTimer !== undefined) { clearTimeout(lostTimer); lostTimer = undefined }
+    if (activeStop === null) return
+    const run = activeRun
+    clearLostTimer()
     lostSince = Date.now()
     connection.set({ status: 'reconnecting', error: null, code: null })
-    connect()
+    connect(run)
   }
 
   return { onFeed, start, restart }
