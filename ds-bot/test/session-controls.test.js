@@ -128,7 +128,7 @@ function makeHarness({
       if (!['read-only', 'workspace-write', 'danger-full-access', 'auto'].includes(name)) {
         throw new Error(`Unknown permission preset: ${name}`)
       }
-      return { name }
+      return { name, sandbox: name === 'auto' ? 'danger-full-access' : name, approval: name === 'danger-full-access' ? 'never' : 'ask' }
     },
     set: (_session, name) => { currentPreset = name },
   }
@@ -509,6 +509,8 @@ test('session-model and session-permission update owned Classic sessions, valida
   assert.equal(p1.body.value.permission.current, 'auto')
   assert.deepEqual(h.executedCommands.map(c => c.line), ['/permission auto'])
   assert.deepEqual(h.closedLocalAgents, [['classic-1', 'the permission mode changed']], 'its local agent CLI restarts on the new preset')
+  await h.call('session-permission', { sessionId: 'classic-1', preset: 'danger-full-access' })
+  assert.equal(h.closedLocalAgents.length, 1, 'full access does not cut off a running turn')
 
   // Unknown preset returns `bot/invalid` (400), not `bot/refused` or 500.
   const badPerm = await h.call('session-permission', { sessionId: 'classic-1', preset: 'does-not-exist' })
