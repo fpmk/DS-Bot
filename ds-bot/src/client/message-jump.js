@@ -13,7 +13,8 @@ export const messageAnchor = (sessionId, turn, role, messageId) => sessionId !==
 const normalized = text => String(text ?? '').replace(/\s+/g, '').toLowerCase()
 
 export function findMessageRow(root, { sessionId, turn, snippet, synthetic, role, group, messageId }, allowFallback = true) {
-  const selector = messageId ? '[data-bt-message-id]' : `[data-bt-message-turn="${turn}"]`
+  const selector = messageId ? '[data-bt-message-id]'
+    : synthetic ? '[data-bt-message-session]' : `[data-bt-message-turn="${turn}"]`
   const rows = [...(root?.querySelectorAll(selector) ?? [])]
     .filter(row => row.getAttribute('data-bt-message-session') === sessionId)
   const preferred = role === undefined ? rows : rows.filter(row => row.getAttribute('data-bt-message-role') === role)

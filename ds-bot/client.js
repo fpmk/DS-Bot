@@ -25250,7 +25250,7 @@ var messageJumpTarget = (sessionId, target) => Number.isInteger(target?.turn) &&
 var messageAnchor = (sessionId, turn, role, messageId) => sessionId !== void 0 ? { "data-bt-message-session": sessionId, "data-bt-message-turn": Number.isInteger(turn) ? turn : void 0, "data-bt-message-role": role, "data-bt-message-id": messageId } : void 0;
 var normalized = (text) => String(text ?? "").replace(/\s+/g, "").toLowerCase();
 function findMessageRow(root, { sessionId, turn, snippet, synthetic, role, group, messageId }, allowFallback = true) {
-  const selector = messageId ? "[data-bt-message-id]" : `[data-bt-message-turn="${turn}"]`;
+  const selector = messageId ? "[data-bt-message-id]" : synthetic ? "[data-bt-message-session]" : `[data-bt-message-turn="${turn}"]`;
   const rows2 = [...root?.querySelectorAll(selector) ?? []].filter((row) => row.getAttribute("data-bt-message-session") === sessionId);
   const preferred = role === void 0 ? rows2 : rows2.filter((row) => row.getAttribute("data-bt-message-role") === role);
   if (messageId) return preferred.find((row) => row.getAttribute("data-bt-message-id") === messageId);

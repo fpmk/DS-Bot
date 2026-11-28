@@ -33,3 +33,22 @@ test('a response hit matches text across adjacent DOM paragraphs', () => {
   assert.equal(findMessageRow(root, target, false), reply)
   assert.equal(findMessageRow(root, { ...target, synthetic: true }), reply)
 })
+
+test('a synthetic DM hit finds a unique response even when its guessed turn differs', () => {
+  const reply = (sessionId, turn) => ({
+    textContent: 'Background work is done.',
+    getAttribute: name => ({
+      'data-bt-message-session': sessionId, 'data-bt-message-turn': String(turn), 'data-bt-message-role': 'response',
+    })[name],
+  })
+  const match = reply('dm', 2)
+  const rows = [reply('other', 7), match]
+  const root = { querySelectorAll: selector => selector === '[data-bt-message-session]' ? rows : rows.filter(row => selector === `[data-bt-message-turn="${row.getAttribute('data-bt-message-turn')}"]`) }
+  const target = messageJumpTarget('dm', { turn: 7, snippet: 'Background work is done.', role: 'response', synthetic: true })
+  assert.equal(findMessageRow(root, target), match)
+  rows.pop()
+  assert.equal(findMessageRow(root, target), undefined)
+  rows.push(match, reply('dm', 3))
+  assert.equal(findMessageRow(root, target), undefined)
+  assert.equal(messageJumpTarget('group', { ...target, group: true }), null)
+})
