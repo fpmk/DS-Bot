@@ -39104,8 +39104,10 @@ function useAnchoredMenu(minWidth = 240, align = "right") {
     const onKey = (event) => {
       stepMenuFocus(menu.current, event, button.current);
     };
-    const onScroll = (event) => {
-      if (!menu.current?.contains(event.target)) close();
+    const onScroll = ({ target }) => {
+      if (target !== document && !(target instanceof Element)) return;
+      if (menu.current?.contains(target)) return;
+      if (target === document || target === document.scrollingElement || target.contains(button.current)) close();
     };
     window.addEventListener("mousedown", onDown);
     window.addEventListener("keydown", onKey, true);
