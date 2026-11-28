@@ -645,6 +645,8 @@ export function install(rt) {
     } else {
       permService.set(agent.session, preset)
     }
+    // A local agent CLI took its permission mode when it opened: it restarts on the new one.
+    await rt.closeLocalAgentSession?.(sessionId, 'the permission mode changed')
     notify()
     return await readControls(sessionId, signal)
   }

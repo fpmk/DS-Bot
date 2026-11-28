@@ -603,16 +603,19 @@ export class AcpEngine {
     const worker = this.workerOf(session)
     if (worker !== undefined && worker !== this) return worker.setOption(session, category, value, { strict })
     const peer = await this.ensure()
-    const notices = session.modeNotices ?? 0
-    const onResult = result => this.modeFromReply(session, result, category === 'mode' && (session.modeNotices ?? 0) === notices ? value : undefined)
+    // A bare acknowledgement counts only if no mode notice came since this request went out.
+    const onReplySince = (notices = session.modeNotices ?? 0) => (result, error) => {
+      if (error === undefined) this.modeFromReply(session, result, category === 'mode' && (session.modeNotices ?? 0) === notices ? value : undefined)
+    }
+    const onReply = onReplySince()
     const option = configOptionsOf(session.configOptions ?? [], category)
     if (category === 'model' && option === undefined && !this.hasModelConfig && (session.models?.length ?? 0) > 0) {
-      await peer.request('session/set_model', { sessionId: session.acpSessionId, modelId: value }, { timeout: 15_000, onResult })
+      await peer.request('session/set_model', { sessionId: session.acpSessionId, modelId: value }, { timeout: 15_000, onReply })
       return
     }
     try {
       const configId = option?.id ?? category
-      const reply = await peer.request('session/set_config_option', { sessionId: session.acpSessionId, configId, value }, { timeout: 15_000, onResult })
+      const reply = await peer.request('session/set_config_option', { sessionId: session.acpSessionId, configId, value }, { timeout: 15_000, onReply })
       if (Array.isArray(reply?.configOptions)) {
         session.configOptions = reply.configOptions
         this.remember(reply)
@@ -621,11 +624,11 @@ export class AcpEngine {
     } catch (error) {
       // Agents from before configOptions take model or mode via the legacy request.
       if (category === 'model' && option === undefined && !this.hasModelConfig) {
-        await peer.request('session/set_model', { sessionId: session.acpSessionId, modelId: value }, { timeout: 15_000, onResult })
+        await peer.request('session/set_model', { sessionId: session.acpSessionId, modelId: value }, { timeout: 15_000, onReply })
         return
       }
       if (category !== 'mode') throw error
-      await peer.request('session/set_mode', { sessionId: session.acpSessionId, modeId: value }, { timeout: 15_000, onResult }).catch((modeError) => { if (strict) throw modeError })
+      await peer.request('session/set_mode', { sessionId: session.acpSessionId, modeId: value }, { timeout: 15_000, onReply: onReplySince() }).catch((modeError) => { if (strict) throw modeError })
     }
   }
 
@@ -738,7 +741,7 @@ export class AcpEngine {
     const onAbort = () => { turn.cancelled = true }
     signal?.addEventListener('abort', onAbort, { once: true })
     session.running = true
-    const reply = session.pendingPrompt = peer.request('session/prompt', { sessionId: session.acpSessionId, prompt: acpPrompt(blocks) }, { signal: turn.controller.signal, timeout: 0, onResult: () => { turn.replied = true } })
+    const reply = session.pendingPrompt = peer.request('session/prompt', { sessionId: session.acpSessionId, prompt: acpPrompt(blocks) }, { signal: turn.controller.signal, timeout: 0, onReply: () => { turn.replied = true } })
     reply.then(
       (result) => {
         if (turn.cancelled) return

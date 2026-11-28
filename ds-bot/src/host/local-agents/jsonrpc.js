@@ -29,12 +29,10 @@ export class JsonRpcPeer {
       const call = this.pending.get(message.id)
       if (call === undefined) return
       this.pending.delete(message.id)
+      // Runs before any later message: the caller sees the reply in arrival order.
+      try { call.onReply?.(message.result, message.error) } catch { /* the reply still settles */ }
       if (message.error !== undefined) call.reject(Object.assign(new Error(rpcErrorText(message.error.message)), { code: message.error.code, data: message.error.data }))
-      else {
-        // Runs before any later message: the caller sees the result in arrival order.
-        try { call.onResult?.(message.result) } catch { /* the reply still resolves */ }
-        call.resolve(message.result)
-      }
+      else call.resolve(message.result)
       return
     }
     if (typeof message.method !== 'string') return
@@ -51,13 +49,13 @@ export class JsonRpcPeer {
     try { this.notificationHandler?.(message.method, message.params, message) } catch { /* one bad notice is dropped */ }
   }
 
-  request(method, params, { signal, timeout = 120_000, onResult } = {}) {
+  request(method, params, { signal, timeout = 120_000, onReply } = {}) {
     if (signal?.aborted) return Promise.reject(signal.reason ?? new Error('aborted'))
     const id = ++this.nextId
     return new Promise((resolve, reject) => {
       let timer
       const call = {
-        onResult,
+        onReply,
         resolve: (value) => { clearTimeout(timer); signal?.removeEventListener('abort', onAbort); resolve(value) },
         reject: (error) => { clearTimeout(timer); signal?.removeEventListener('abort', onAbort); reject(error) },
       }

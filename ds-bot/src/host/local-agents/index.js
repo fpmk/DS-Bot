@@ -75,11 +75,12 @@ export function presetOf(rt, sessionId) {
   return permission === 'review' ? 'workspace-write' : permission
 }
 
-// That read-only fallback holds only if the CLI takes it, so its turn needs the mode.
-function presetUnreadable(rt, sessionId) {
+// A Session with no Bot that runs read-only, by its own preset or that fallback,
+// holds it only if the CLI takes the mode, so its turns need the mode.
+function requiredPresetOf(rt, sessionId) {
   const bot = rt.botOf(rt.selfOf(sessionId))
   const room = rt.roomOf(rt.groupOwners.get(sessionId)?.roomId ?? rt.taskOwners?.get(sessionId)?.roomId)
-  return bot === undefined && room === undefined && ownPresetOf(rt, sessionId) === undefined
+  return bot === undefined && room === undefined && presetOf(rt, sessionId) === 'read-only' ? 'read-only' : undefined
 }
 
 // A Session with no Bot keeps the preset the user picked on it in DSH, read as
@@ -324,7 +325,7 @@ export function install(rt, { probeSignIn: checkSignIn = probeSignIn, probeVersi
       if (record !== undefined) Object.assign(record, patch)
     },
     presetFor: sessionId => presetOf(rt, sessionId),
-    requiredPresetFor: sessionId => presetUnreadable(rt, sessionId) ? 'read-only' : undefined,
+    requiredPresetFor: sessionId => requiredPresetOf(rt, sessionId),
     freshMemoryView: sessionId => rt.freshMemoryView?.(sessionId),
     onCompaction: (sessionId, info) => {
       rt.contextRuntime?.bumpEpoch(sessionId, info?.reason ?? 'cli-compaction')

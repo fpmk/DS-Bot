@@ -312,19 +312,16 @@ test('a Session with no Bot does not start its turn when the CLI refuses the rea
   assert.match(calls, /session\/close/)
 })
 
-test('a Session with no Bot whose open CLI never took read-only stops when its preset becomes unreadable (#2466)', async (t) => {
+test('a Session with no Bot on an explicit read-only preset does not start its turn when the CLI refuses the mode (#2466)', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'dsb-refuse-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const recordPath = join(dir, 'calls.jsonl')
-  const { ctx, agent, presets } = await bootWithoutBot(t, { preset: 'read-only', args: ['--refuse-modes', '--record', recordPath] })
+  const { ctx, agent } = await bootWithoutBot(t, { preset: 'read-only', args: ['--refuse-modes', '--record', recordPath] })
   send(agent, 'hello')
-  await waitForIdle(ctx, agent)
-  presets.spec = new Error('custom knobs resolve to no preset')
-  send(agent, 'hello again')
   await waitForIdle(ctx, agent)
   const end = agent.session.snapshotEvents().filter(event => event.type === 'turn/end').at(-1)
   assert.equal(end?.data.reason.error?.code, 'LOCAL_AGENT_MODE')
-  assert.equal(readFileSync(recordPath, 'utf8').match(/session\/prompt/g)?.length, 1)
+  assert.doesNotMatch(readFileSync(recordPath, 'utf8'), /session\/prompt/)
 })
 
 test('a maintenance note does not prompt a CLI that lacks the required mode (#2466)', async (t) => {
@@ -449,4 +446,35 @@ test('a mode notice right after the turn replied does not fail that turn (#2466)
   const end = agent.session.snapshotEvents().filter(event => event.type === 'turn/end').at(-1)
   assert.equal(end?.data.reason.error, undefined)
   assert.match(texts(agent), /replied/)
+})
+
+test('a pending approval is refused once the Session turned read-only (#2466)', async (t) => {
+  const requests = []
+  let booted
+  booted = await bootWithoutBot(t, {
+    preset: 'workspace-write',
+    approval: { request: (req) => { requests.push(req); booted.presets.preset = 'read-only'; return Promise.resolve('allowed-once') } },
+  })
+  const { ctx, agent } = booted
+  send(agent, 'ask-permission')
+  await waitForIdle(ctx, agent)
+  assert.equal(requests.length, 1)
+  assert.doesNotMatch(texts(agent), /allowed via allow-once/)
+})
+
+test('an error reply followed by a mode notice reports the error, not the mode (#2466)', async (t) => {
+  const { ctx, agent } = await bootWithoutBot(t, { preset: 'custom', spec: new Error('custom knobs resolve to no preset') })
+  send(agent, 'error-then-flip')
+  await waitForIdle(ctx, agent)
+  const error = agent.session.snapshotEvents().filter(event => event.type === 'turn/end').at(-1)?.data.reason.error
+  assert.notEqual(error?.code, 'LOCAL_AGENT_MODE')
+  assert.match(error?.message ?? '', /the agent crashed/)
+})
+
+test('a legacy set_mode switch counts even after a notice came before it (#2466)', async (t) => {
+  const { engine, open, prompted, until } = await openRequired(t, ['--legacy-mode-notice'])
+  const session = await open()
+  await engine.prompt(session, [{ type: 'text', text: 'hello' }])
+  await until(1)
+  assert.deepEqual(prompted(), ['ask'])
 })

@@ -1487,7 +1487,8 @@ export class LocalAgentAdapter extends LlmAdapter {
           live.pending.set(event.id, {
             name: APPROVE_TOOL,
             approvalEvidence: { kind: 'external-agent', cwd: event.cwd, action: call.args },
-            resolve: (result) => event.reply(pickAllowOption(event.options, result)),
+            // The Session may have turned read-only while this waited: a change it no longer allows is refused.
+            resolve: (result) => event.reply(presetAnswer(this.deps.presetFor(live.sessionId) === 'read-only' ? 'read-only' : undefined, event) ?? pickAllowOption(event.options, result)),
           })
           for (const chunk of emitCalls([call])) yield chunk
           yield { type: 'finish', reason: { kind: 'tool-calls' } }

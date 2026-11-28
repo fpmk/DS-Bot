@@ -36,6 +36,7 @@ const flipOnCancel = process.argv.includes('--flip-mode-on-cancel')
 const switchReportsOther = process.argv.includes('--switch-reports-other')
 const staleNoticeOnSwitch = process.argv.includes('--stale-notice-on-switch')
 const noticeAfterReply = process.argv.includes('--notice-after-switch-reply')
+const legacyModeNotice = process.argv.includes('--legacy-mode-notice')
 const thoughtReplyMode = process.argv.includes('--thought-reply-mode')
 const flipOnSwitch = Number(process.argv.find(arg => arg.startsWith('--flip-mode-on-switch='))?.split('=')[1] ?? 0)
 let modeSwitches = 0
@@ -238,6 +239,12 @@ async function runPrompt(session, prompt, requestId) {
   if (text.includes('count-sessions')) { finish(`sessions: ${sessions.size}`); return }
   if (/\bhang\b/.test(text)) { session.pendingPrompt = requestId; return }
   if (text.includes('show-state')) { finish(`cwd: ${process.cwd()}; effort: ${session.thoughtLevel ?? 'default'}${legacyModels ? `; model: ${session.model ?? 'default'}` : ''}`); return }
+  if (text.includes('error-then-flip')) {
+    // One stdout write: the turn fails, then a mode notice follows.
+    session.mode = MODES.at(-1)
+    process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id: requestId, error: { code: -32603, message: 'Internal error: the agent crashed' } })}\n${JSON.stringify({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: { sessionUpdate: 'config_option_update', configOptions: [modeOption(session.mode)] } } })}\n`)
+    return
+  }
   if (text.includes('flip-after-reply')) {
     // One stdout write: the turn's reply, then a mode notice after it.
     update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'replied' } })
@@ -490,6 +497,12 @@ process.stdin.on('data', (chunk) => {
         break
       }
       case 'session/set_config_option':
+        if (legacyModeNotice && params.configId === 'mode') {
+          // An older CLI: a notice lands before it refuses the config request; set_mode works.
+          update(params.sessionId, { sessionUpdate: 'config_option_update', configOptions: [modeOption(MODES.at(-1))] })
+          fail(id, 'Method not found')
+          break
+        }
         if (params.configId === 'model' && (legacyModels || !(agyCatalog ? agyModelIds : ['fake-large', 'fake-small']).includes(params.value))) fail(id, `unknown model ${params.value}`)
         else if (params.configId === 'mode' && !MODES.includes(params.value)) { refusedModes++; fail(id, 'Invalid params') }
         else if (params.configId === 'thought_level' && !['low', 'medium', 'high', 'xhigh'].includes(params.value)) fail(id, `unknown thought_level ${params.value}`)
