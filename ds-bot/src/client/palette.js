@@ -4,6 +4,7 @@ import { isMainOf } from './sources.js'
 import { currentPart, stripHeader } from './text.js'
 import { PlusIcon, SearchIcon, PeopleIcon, CloseIcon, GearIcon, FolderIcon, GlobeIcon, KeyboardIcon, SwitchIcon, UnreadIcon } from './icons.js'
 import { BotAvatar, RoomAvatar } from './mark.js'
+import { sessionEventMessageId } from './message-jump.js'
 import { useEscape } from './overlay-hooks.js'
 import { QUICK_EDGES, useFlip, useGlide } from './motion.js'
 import { t } from './i18n.js'
@@ -42,7 +43,11 @@ export function CommandPalette({ start, token, roster, actions, useSessions }) {
           const at = text.toLowerCase().indexOf(wanted)
           if (at < 0) continue
           const from = Math.max(0, at - 24)
-          hits.push([id, entry.turn, (from > 0 ? '…' : '') + text.slice(from, at + wanted.length + 60), entry._synthetic === true, role, role === 'response' ? entry.messageId : undefined])
+          const synthetic = entry._synthetic === true
+          const messageId = rooms.has(id)
+            ? (role === 'response' ? entry.messageId : undefined)
+            : synthetic ? sessionEventMessageId(entry[`${role}Seq`]) : undefined
+          hits.push([id, entry.turn, (from > 0 ? '…' : '') + text.slice(from, at + wanted.length + 60), synthetic, role, messageId])
           break
         }
       }

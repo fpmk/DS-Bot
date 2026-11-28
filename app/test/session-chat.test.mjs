@@ -15,7 +15,10 @@ const utilValues = fileURLToPath(import.meta.resolve('@deepseek-ai/dsh-util-valu
 const deepViewReact = fileURLToPath(import.meta.resolve('deep-view/react'))
 const stubs = {
   'cells.js': `
-    export const Bubbles = ({ texts, streaming, msgKey }) => ({ type: 'bubbles', props: { texts, streaming, msgKey, children: texts } })
+    export const Bubbles = ({ texts, streaming, msgKey, sessionId, turn, messageId }) => ({ type: 'bubbles', props: {
+      texts, streaming, msgKey, children: texts,
+      'data-bt-message-session': sessionId, 'data-bt-message-turn': turn, 'data-bt-message-role': 'response', 'data-bt-message-id': messageId,
+    } })
     export const ThinkingRow = ({ text, live, ms, viewKey }) => ({ type: 'thinking', props: { text, live, ms, viewKey, children: [text] } })
     export const EarlierParts = ({ sessionId }) => ({ type: 'earlier-parts', props: { sessionId, children: ['earlier-parts:' + sessionId] } })
     export const PartLine = ({ time }) => ({ type: 'part-line', props: { time, children: [] } })
@@ -305,6 +308,7 @@ const mount = (Component, props) => {
       current = instance
       const out = expand(react.createElement(Component, next), 'root')
       current = undefined
+      instance.tree = out
       for (const run of instance.effects.splice(0)) run()
       return out
     },
@@ -1061,6 +1065,76 @@ test('message jump pages the active DM until it mounts the hit, exhausts history
       delete field.ownerDocument
       delete field.getBoundingClientRect
       Object.assign(field, { addEventListener, removeEventListener })
+    }
+  }
+})
+
+test('a synthetic DM jump pages past a mounted duplicate to the intended reply', async () => {
+  const previousCall = sandbox.__testCall
+  const bot = { id: 'b1', name: 'Chief', parts: [] }
+  const roster = { ready: true, prefs: {}, bots: [bot], byId: { b1: bot }, rooms: [], roomsById: {}, questions: {}, exchangeTurns: {} }
+  const reply = seq => ({
+    type: 'event',
+    event: { seq, type: 'assistant/message', time: seq, data: { turn: seq, message: { content: [{ type: 'text', text: 'Done' }] } } },
+  })
+  for (const [messageId, earlier, expected] of [
+    [undefined, reply(9), []],
+    ['event:9', reply(9), [9]],
+    [undefined, { type: 'event', event: { seq: 9, type: 'step/end', time: 9, data: {} } }, [10]],
+    [undefined, new Error('page failed'), []],
+  ]) {
+    fetchCtrl.reset()
+    const target = { sessionId: 'b1', turn: 20, snippet: 'Done', role: 'response', synthetic: true, messageId }
+    const uiState = { messageJump: target }
+    const calls = []
+    const highlighted = []
+    field.querySelectorAll = selector => {
+      const attr = selector.slice(1, -1)
+      return all(inst.tree, node => node.props?.[attr] !== undefined).map(({ props }) => ({
+        textContent: 'Done',
+        getAttribute: name => props[name],
+        scrollIntoView() {},
+        classList: { add: () => highlighted.push(props['data-bt-message-turn']), remove() {} },
+      }))
+    }
+    sandbox.__testCall = async (name, body) => {
+      assert.equal(name, 'session-page')
+      calls.push(body.beforeSeq)
+      if (earlier instanceof Error) throw earlier
+      return { records: [earlier], hasMore: false }
+    }
+    const team = {
+      actions: {
+        canReferenceChat: () => false,
+        speech: () => undefined,
+        finishMessageJump: () => { uiState.messageJump = null },
+      },
+      hooks: {
+        useRoster: select => select(roster),
+        useUi: select => select(uiState),
+        useCards: select => select({}),
+        useTurnClock: select => select({}),
+        useSessionStatus: select => select(new Map()),
+      },
+    }
+    const inst = mount(Chat, { sessionId: 'b1', team })
+    try {
+      inst.render()
+      await tick()
+      fetchCtrl.latest().push('frame', { type: 'snapshot', header: { id: 'b1' }, cursor: 10, hasMore: true, records: [reply(10)] })
+      await tick()
+      for (let i = 0; i < 6 && uiState.messageJump; i += 1) {
+        inst.render()
+        await tick()
+        await tick()
+      }
+      assert.deepEqual(calls, [10])
+      assert.deepEqual(highlighted, expected)
+      assert.equal(uiState.messageJump, null)
+    } finally {
+      inst.unmount()
+      sandbox.__testCall = previousCall
+      delete field.querySelectorAll
     }
   }
 })

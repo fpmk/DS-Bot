@@ -196,6 +196,27 @@ test('command palette passes the identity of a formatted group reply through nav
   assert.deepEqual({ ...calls[0][1] }, { turn: 3, snippet: 'Use **palette jump** here', role: 'response', synthetic: true, group: true, messageId: 'line:5' })
 })
 
+test('command palette passes the event identity of the matched synthetic DM message', () => {
+  const bot = { id: 'bot', sessionId: 'session', name: 'Writer', color: 'blue' }
+  const calls = []
+  for (const [query, role, messageId] of [['Open', 'prompt', 'event:8'], ['Done', 'response', 'event:9']]) {
+    const { react, render } = createRuntime()
+    const { CommandPalette, EMPTY_ROSTER } = loadModule(react)
+    const tree = render(react.createElement(CommandPalette, {
+      start: query, token: 1,
+      roster: { ...EMPTY_ROSTER, bots: [bot], byId: { session: bot } },
+      actions: { openSession: (...args) => calls.push(args), closePalette() {} },
+      useSessions: select => select({ byId: { session: { projectionValues: { turnOutline: [
+        { turn: 3, _synthetic: true, prompt: 'Open', promptSeq: 8, response: 'Done', responseSeq: 9 },
+      ] } } } }),
+    }))
+    const [input] = collect(tree, node => node.type === 'input')
+    input.props.onKeyDown({ key: 'Enter', nativeEvent: {}, preventDefault() {} })
+    assert.equal(calls.at(-1)[0], 'session')
+    assert.deepEqual({ ...calls.at(-1)[1] }, { turn: 3, snippet: query, role, synthetic: true, messageId })
+  }
+})
+
 function loadModule(react, { consoleError = () => {} } = {}) {
   const mod = { exports: {} }
   runInNewContext(bundleCode, {

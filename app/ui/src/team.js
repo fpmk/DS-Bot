@@ -1739,6 +1739,8 @@ export function createTeam() {
             turn: resolvedTurn,
             seq: hasSeq ? item.seq : null,
           })
+          const entry = next.outline.find(candidate => candidate.turn === next.turn)
+          if (entry?._synthetic && hasSeq) entry[item.kind === 'bot' ? 'responseSeq' : 'promptSeq'] = item.seq
           effectiveTurn = next.turn
           return {
             ...row,

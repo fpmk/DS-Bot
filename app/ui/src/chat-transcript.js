@@ -574,7 +574,8 @@ export const Transcript = memo(function Transcript({
     const failed = isRoom ? roomChat.view.failed : (dmChat.failed || dmChat.pageFailed || dmChat.terminalError)
     const tried = jumpProgress.current.tried
     const reachedTurnStart = !isRoom && dmChat.log.events.some(event => event.type === 'turn/start' && event.data?.turn === messageJump.turn)
-    const row = busy ? undefined : findMessageRow(node, messageJump, reachedTurnStart || cursor == null || failed || tried.has(cursor))
+    const unverifiedSyntheticDm = !isRoom && messageJump.synthetic && !messageJump.messageId && (dmChat.log.hasMore || failed)
+    const row = busy || unverifiedSyntheticDm ? undefined : findMessageRow(node, messageJump, reachedTurnStart || cursor == null || failed || tried.has(cursor))
     const step = messageJumpStep({ row, waiting: busy, failed, cursor }, tried)
     if (step === 'load') {
       tried.add(cursor)

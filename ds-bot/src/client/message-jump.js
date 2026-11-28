@@ -10,6 +10,8 @@ export const messageAnchor = (sessionId, turn, role, messageId) => sessionId !==
   ? { 'data-bt-message-session': sessionId, 'data-bt-message-turn': Number.isInteger(turn) ? turn : undefined, 'data-bt-message-role': role, 'data-bt-message-id': messageId }
   : undefined
 
+export const sessionEventMessageId = seq => Number.isInteger(seq) ? `event:${seq}` : undefined
+
 const normalized = text => String(text ?? '').replace(/\s+/g, '').toLowerCase()
 
 export function findMessageRow(root, { sessionId, turn, snippet, synthetic, role, group, messageId }, allowFallback = true) {
