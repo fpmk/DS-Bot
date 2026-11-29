@@ -499,5 +499,10 @@ Hybrid interaction landed: when the DOM cannot resolve a named target, `aie_brow
 a DOM action; coordinates are only used after vision grounds them, and the result says which
 strategy ran. The vision model is injected, so the attachment-based live call still needs wiring.
 
-Not done yet: the live attachment-based vision call, a GUI settings page, and the live agent-loop
-ordering test.
+The ordering risk is now verified, not assumed: a live test mounts the production agent-loop
+driver through `dsh-agent-loop-testkit`, installs the auto router on a real Cordis context, claims
+input through the driver's own claim operation and asserts that `agent.model.current()` is the
+routed `fast-co/fast-1` the moment the claim returns. It skips when no DSH harness is installed.
+
+Not done yet: the live attachment-based vision call and a GUI settings page (the `aie_config`
+tool with persistence is the current surface).
