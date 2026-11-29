@@ -87,7 +87,9 @@ export function defineBotPlugin(spec) {
  * Define a hot-swappable browser provider plugin for the `browser` slot.
  * Providers may either pass `{ toolDefs, openSession? }` to reuse DS Bot's per-Bot
  * browser session lifecycle, screenshot attachments, write-action grants and handoff cards,
- * or implement a custom `mount(host)` function.
+ * or implement a custom `mount(host)` function. An `openSession` implementation receives
+ * `authorize(action)` beside its launch options: it asks the current call's write-approval
+ * gate, so a custom session keeps the same gated writes as the builtin one.
  *
  * @param {{
  *   id: string,

@@ -282,6 +282,10 @@ export function mountBrowserPlugin(ctx, { toolDefs, defineTool, keyOf, profileRo
                 connect: connect ? id => connect(id, roots ?? []) : undefined,
                 getHold: getHold ? () => getHold(botId) : undefined,
                 onHold: hold => onHold?.(botId, hold),
+                // A custom session asks the same write-approval gate the builtin session uses.
+                // It reads the call's gate lazily, because the gate exists only while a tool
+                // call runs and the session itself lives across calls.
+                authorize: action => gateScope.getStore()?.(action),
                 uploadRoots: uploadRoots ? () => uploadRoots(botId) : undefined,
               })
               opened.signal?.throwIfAborted()
