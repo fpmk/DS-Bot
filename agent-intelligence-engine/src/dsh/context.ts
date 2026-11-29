@@ -7,10 +7,17 @@ export interface ToolExecContext {
   signal?: { throwIfAborted?(): void }
 }
 
+export interface ToolOutputDefinition {
+  schema: Record<string, unknown>
+  render(args: unknown, value: unknown): Array<{ type: 'text'; text: string }>
+}
+
 export interface ToolDefinition {
   name: string
   description: string
   parameters: Record<string, unknown>
+  /** DSH requires every tool to declare its canonical output and how to render it. */
+  output: ToolOutputDefinition
   execute: (args: Record<string, unknown>, exec: ToolExecContext) => unknown
 }
 

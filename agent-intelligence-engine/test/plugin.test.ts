@@ -52,8 +52,13 @@ test('apply provides the service and the passive tools', async () => {
   apply(h.ctx, { models: { fast: 'alpha/fast' } })
   assert.ok(h.services.get('agentIntelligence') instanceof AgentIntelligence)
   assert.deepEqual(h.tools.map(tool => tool.name).sort(), ['aie_metrics', 'aie_route', 'aie_status'])
+  for (const tool of h.tools) {
+    const definition = tool as unknown as { output?: { schema?: unknown; render?: unknown } }
+    assert.ok(definition.output?.schema, `${tool.name} declares an output schema`)
+    assert.equal(typeof definition.output?.render, 'function', `${tool.name} declares a renderer`)
+  }
   const status = h.tools.find(tool => tool.name === 'aie_status')!
-  const report = JSON.parse(String(status.execute({}, {})))
+  const report = JSON.parse(String(await status.execute({}, {})))
   assert.equal(report.mode, 'passive')
   assert.equal(report.health.state, 'degraded') // no llm service attached yet
   const route = JSON.parse(String(await h.tools.find(tool => tool.name === 'aie_route')!.execute({ objective: 'hello' }, {})))

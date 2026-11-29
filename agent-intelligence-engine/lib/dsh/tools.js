@@ -6,6 +6,12 @@ const CLASSES = ['default', 'fast', 'economy', 'reasoning', 'vision'];
 function json(value) {
     return JSON.stringify(value, null, 2);
 }
+// Every tool returns one JSON string; the output contract renders it as text. A presenter
+// card can be added later without changing what callers return.
+const TEXT_OUTPUT = {
+    schema: { type: 'string' },
+    render: (_args, value) => [{ type: 'text', text: String(value) }],
+};
 function stringArg(args, key) {
     const value = args[key];
     return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined;
@@ -41,7 +47,8 @@ export function createTools(engine) {
             name: 'aie_status',
             description: 'Report the Agent Intelligence Engine state: integration mode, health, configured model routes, open circuit breakers and execution metrics.',
             parameters: { type: 'object', properties: {}, additionalProperties: false },
-            execute: () => json(engine.status()),
+            output: TEXT_OUTPUT,
+            execute: async () => json(engine.status()),
         },
         {
             name: 'aie_route',
@@ -60,6 +67,7 @@ export function createTools(engine) {
                 },
                 additionalProperties: false,
             },
+            output: TEXT_OUTPUT,
             execute: async (args) => {
                 const operation = operationFromArgs(args);
                 const decision = engine.route(operation);
@@ -86,7 +94,8 @@ export function createTools(engine) {
                 },
                 additionalProperties: false,
             },
-            execute: (args) => {
+            output: TEXT_OUTPUT,
+            execute: async (args) => {
                 const limit = typeof args.limit === 'number' ? Math.min(200, Math.max(1, Math.trunc(args.limit))) : 20;
                 const taskId = stringArg(args, 'taskId');
                 return json({
