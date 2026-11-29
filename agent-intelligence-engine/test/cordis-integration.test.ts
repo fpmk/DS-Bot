@@ -44,7 +44,10 @@ test('the plugin mounts, routes and unloads in a real Cordis runtime', { skip: e
   assert.deepEqual([...registered].sort(), ['aie_metrics', 'aie_route', 'aie_status'])
 
   // A service provided after mount reaches the engine through ctx.inject.
-  root.provide('llm', { listModels: () => [{ provider: 'alpha', id: 'fast', inputModalities: ['text'] }] })
+  root.provide('llm', {
+    listProviders: () => ['alpha'],
+    listModels: (provider: string) => (provider === 'alpha' ? [{ provider: 'alpha', id: 'fast', inputModalities: ['text'] }] : []),
+  })
   await new Promise(resolve => setTimeout(resolve, 10))
   assert.equal(engine.status().health.capabilities.llm, true)
   assert.equal(engine.status().health.modelsKnown, 1)

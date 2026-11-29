@@ -43,8 +43,8 @@ function harness(withTools = true): Harness {
 }
 
 const llm = {
-  listModels: () => [{ provider: 'alpha', id: 'fast', inputModalities: ['text'] }],
-  resolveModelInfo: (provider: string, model: string) => ({ provider, id: model }),
+  listProviders: () => ['alpha'],
+  listModels: (provider: string) => (provider === 'alpha' ? [{ provider: 'alpha', id: 'fast', inputModalities: ['text'] }] : []),
 }
 
 test('apply provides the service and the passive tools', async () => {

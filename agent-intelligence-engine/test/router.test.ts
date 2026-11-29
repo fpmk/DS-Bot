@@ -11,18 +11,15 @@ import {
   resolveConfig,
 } from '../lib/core/index.js'
 
+const MODELS = [
+  { provider: 'fast-co', id: 'fast-1', inputModalities: ['text'] },
+  { provider: 'reason-co', id: 'reason-1', inputModalities: ['text'] },
+  { provider: 'vision-co', id: 'vision-1', inputModalities: ['text', 'image'] },
+]
+// The real DSH service lists providers synchronously and models per provider.
 const llm = {
-  listModels: () => [
-    { provider: 'fast-co', id: 'fast-1', inputModalities: ['text'] },
-    { provider: 'reason-co', id: 'reason-1', inputModalities: ['text'] },
-    { provider: 'vision-co', id: 'vision-1', inputModalities: ['text', 'image'] },
-  ],
-  resolveModelInfo: (provider: string, model: string) => ({
-    provider,
-    id: model,
-    context: { contextWindow: 128_000 },
-    inputModalities: ['text'],
-  }),
+  listProviders: () => ['fast-co', 'reason-co', 'vision-co'],
+  listModels: (provider: string) => MODELS.filter(model => model.provider === provider),
 }
 
 function makeConfig(overrides: Record<string, unknown> = {}) {

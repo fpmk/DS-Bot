@@ -66,6 +66,8 @@ export declare class AgentIntelligence {
     /** Attach or detach the host model service without rebuilding the engine. */
     useLlm(source: CapabilitySource | undefined): void;
     useAgents(source: AgentLookup | undefined): void;
+    /** Re-discover models after the host reports a catalog change. */
+    refreshCapabilities(): void;
     noteDsBot(attached: boolean): void;
     classify(operation: Operation): Classification;
     route(operation: Operation, options?: RouteOptions): RouteDecision;

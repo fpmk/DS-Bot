@@ -38,8 +38,13 @@ export function apply(ctx: DshContext, rawConfig: unknown = {}): void {
 
   ctx.effect(() => {
     const definitions = createTools(engine)
-    const disposers = definitions.map(tool => tools.register(tool))
-    logger.info('aie: mounted (mode=%s, tools=%d)', config.mode, definitions.length)
+    const disposers: Array<(() => void) | void> = []
+    try {
+      for (const tool of definitions) disposers.push(tools.register(tool))
+      logger.info('aie: mounted (mode=%s, tools=%d)', config.mode, definitions.length)
+    } catch (error) {
+      logger.warn('aie: tool registration failed:', describeError(error))
+    }
     return () => {
       for (const dispose of disposers.reverse()) {
         if (typeof dispose === 'function') {
@@ -53,25 +58,40 @@ export function apply(ctx: DshContext, rawConfig: unknown = {}): void {
     }
   }, 'aie:tools')
 
+  // Every attachment is guarded: an exception inside an inject callback would otherwise
+  // fail the host's boot, which is exactly what the engine promises never to do.
   ctx.inject(['llm'], child => {
-    engine.useLlm(child.get('llm') as Parameters<AgentIntelligence['useLlm']>[0])
-    child.effect(() => () => engine.useLlm(undefined), 'aie:llm')
+    try {
+      engine.useLlm(child.get('llm') as Parameters<AgentIntelligence['useLlm']>[0])
+      child.on?.('llm/models-updated', () => engine.refreshCapabilities())
+      child.effect(() => () => engine.useLlm(undefined), 'aie:llm')
+    } catch (error) {
+      logger.warn('aie: attaching llm failed:', describeError(error))
+    }
   })
 
   ctx.inject(['agents'], child => {
-    engine.useAgents(child.get('agents') as Parameters<AgentIntelligence['useAgents']>[0])
-    child.effect(() => () => engine.useAgents(undefined), 'aie:agents')
+    try {
+      engine.useAgents(child.get('agents') as Parameters<AgentIntelligence['useAgents']>[0])
+      child.effect(() => () => engine.useAgents(undefined), 'aie:agents')
+    } catch (error) {
+      logger.warn('aie: attaching agents failed:', describeError(error))
+    }
   })
 
   // DS Bot may mount before or after this row; inject waits for the service either way.
   ctx.inject(['dsBotPlugins'], child => {
-    const dispose = registerDsBotPlugin(child)
-    engine.noteDsBot(dispose !== undefined)
-    logger.info(dispose === undefined ? 'aie: DS Bot not present; global tools only' : 'aie: registered as a DS Bot plugin')
-    child.effect(() => () => {
-      dispose?.()
-      engine.noteDsBot(false)
-    }, 'aie:ds-bot')
+    try {
+      const dispose = registerDsBotPlugin(child)
+      engine.noteDsBot(dispose !== undefined)
+      logger.info(dispose === undefined ? 'aie: DS Bot not present; global tools only' : 'aie: registered as a DS Bot plugin')
+      child.effect(() => () => {
+        dispose?.()
+        engine.noteDsBot(false)
+      }, 'aie:ds-bot')
+    } catch (error) {
+      logger.warn('aie: registering the DS Bot plugin row failed:', describeError(error))
+    }
   })
 
   ctx.effect(() => () => {

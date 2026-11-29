@@ -41,13 +41,37 @@ export class AgentIntelligence {
     }
     /** Attach or detach the host model service without rebuilding the engine. */
     useLlm(source) {
-        const count = this.capabilities.setSource(source);
-        this.health.noteCapabilities({ llm: source !== undefined });
-        this.health.noteModels(count);
+        try {
+            const count = this.capabilities.setSource(source);
+            this.health.noteCapabilities({ llm: source !== undefined });
+            this.health.noteModels(count);
+            void this.capabilities.whenSettled().then(size => this.health.noteModels(size), () => { });
+        }
+        catch (error) {
+            // A broken model service degrades discovery; it must not break the host.
+            this.health.noteError(error);
+            this.logger.warn('aie: attaching the model service failed:', describeError(error));
+        }
     }
     useAgents(source) {
-        this.agents = source;
-        this.health.noteCapabilities({ agents: source !== undefined });
+        try {
+            this.agents = source;
+            this.health.noteCapabilities({ agents: source !== undefined });
+        }
+        catch (error) {
+            this.health.noteError(error);
+            this.logger.warn('aie: attaching the agents service failed:', describeError(error));
+        }
+    }
+    /** Re-discover models after the host reports a catalog change. */
+    refreshCapabilities() {
+        try {
+            this.capabilities.refresh();
+            void this.capabilities.whenSettled().then(size => this.health.noteModels(size), () => { });
+        }
+        catch (error) {
+            this.health.noteError(error);
+        }
     }
     noteDsBot(attached) {
         this.health.noteCapabilities({ dsBot: attached });
