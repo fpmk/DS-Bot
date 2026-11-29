@@ -451,5 +451,13 @@ budgets, failure classes, escalation on retry, and an `aie_execute` tool whose m
 host's `llm.stream` through a small collector. The planner is template-based until phase 6 adds
 the test planner.
 
-Not done yet: browser provider, vision, UI testing, persistent traces, managed orchestration,
-benchmarks, and the two browser-gate host exports (phase 5).
+Phase 5 started with its testable foundation, host-agnostic and driver-based: a structured
+snapshot model with viewport metadata, DOM target resolution (ref, role+name, partial text,
+point hit-test, ambiguity and obstruction reported instead of guessed), deterministic condition
+verification with polling, and a recovery-aware action layer that scrolls into view, refuses an
+obstructed click, verifies the effect and retries once with a fresh observation instead of
+repeating the same click.
+
+Not done yet: the Playwright driver and the DS Bot browser-slot provider (phase 5), vision, UI
+testing, persistent traces, managed orchestration, benchmarks, and the two browser-gate host
+exports. `aie_execute` therefore plans and routes model calls, but cannot drive a browser yet.

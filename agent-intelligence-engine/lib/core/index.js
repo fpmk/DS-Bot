@@ -1,5 +1,6 @@
 export { DEFAULT_CONFIG, resolveConfig, resolveModelValue } from "./config.js";
 export { AieError, describeError } from "./errors.js";
+export * from "../browser/index.js";
 export * from "./execution/index.js";
 export { HealthTracker } from "./health.js";
 export { Logger, SILENT_LOGGER } from "./logger.js";

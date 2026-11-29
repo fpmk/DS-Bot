@@ -1,6 +1,7 @@
 export { DEFAULT_CONFIG, resolveConfig, resolveModelValue } from './config.ts'
 export type { AieConfig, EngineLimits, FeatureFlags, RoutingSettings, RoutingWeights } from './config.ts'
 export { AieError, describeError } from './errors.ts'
+export * from '../browser/index.ts'
 export * from './execution/index.ts'
 export { HealthTracker } from './health.ts'
 export { Logger, SILENT_LOGGER } from './logger.ts'
