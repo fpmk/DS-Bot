@@ -24,13 +24,16 @@ function logSink(ctx) {
  */
 export function apply(ctx, rawConfig = {}) {
     const config = resolveConfig(rawConfig);
-    const engine = new AgentIntelligence({ config, logger: new Logger(config.logLevel, logSink(ctx)) });
+    const logger = new Logger(config.logLevel, logSink(ctx));
+    const engine = new AgentIntelligence({ config, logger });
     ctx.provide?.(SERVICE_NAME, engine);
     const tools = ctx.get('tools');
     if (tools === undefined)
         throw new AieError('NO_TOOLS', 'the tools service is required and was not available');
     ctx.effect(() => {
-        const disposers = createTools(engine).map(tool => tools.register(tool));
+        const definitions = createTools(engine);
+        const disposers = definitions.map(tool => tools.register(tool));
+        logger.info('aie: mounted (mode=%s, tools=%d)', config.mode, definitions.length);
         return () => {
             for (const dispose of disposers.reverse()) {
                 if (typeof dispose === 'function') {
@@ -56,6 +59,7 @@ export function apply(ctx, rawConfig = {}) {
     ctx.inject(['dsBotPlugins'], child => {
         const dispose = registerDsBotPlugin(child);
         engine.noteDsBot(dispose !== undefined);
+        logger.info(dispose === undefined ? 'aie: DS Bot not present; global tools only' : 'aie: registered as a DS Bot plugin');
         child.effect(() => () => {
             dispose?.();
             engine.noteDsBot(false);
