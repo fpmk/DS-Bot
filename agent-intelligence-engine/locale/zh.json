@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Agent Intelligence Engine",
+    "description": "为每个操作选择合适模型，验证执行结果，并为 Bot 提供浏览器智能。"
+  }
+}

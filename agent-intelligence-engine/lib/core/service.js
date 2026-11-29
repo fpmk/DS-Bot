@@ -1,0 +1,153 @@
+import { resolveConfig } from "./config.js";
+import { describeError } from "./errors.js";
+import { HealthTracker } from "./health.js";
+import { Logger } from "./logger.js";
+import { MetricsStore } from "./metrics.js";
+import { CapabilityIndex } from "./router/capabilities.js";
+import { estimateCost, RateTable } from "./router/cost.js";
+import { classify as classifyOperation } from "./router/classifier.js";
+import { ModelRouter } from "./router/router.js";
+/**
+ * The engine's host-agnostic façade. Everything it returns is data; it never touches a
+ * session unless a caller explicitly applies a decision to an agent.
+ */
+export class AgentIntelligence {
+    config;
+    metrics = new MetricsStore();
+    capabilities;
+    rates;
+    router;
+    health;
+    logger;
+    agents;
+    constructor(options = {}) {
+        this.config = resolveConfig(options.config);
+        this.logger = options.logger ?? new Logger(this.config.logLevel);
+        this.rates = new RateTable(this.config.pricing);
+        this.capabilities = new CapabilityIndex(options.llm);
+        this.health = new HealthTracker(this.config.mode);
+        this.router = new ModelRouter({
+            config: this.config,
+            capabilities: this.capabilities,
+            metrics: this.metrics,
+            rates: this.rates,
+            ...(options.now === undefined ? {} : { now: options.now }),
+        });
+        this.health.noteCapabilities({ llm: options.llm !== undefined, pricingCards: this.rates.size });
+        this.health.noteModels(this.capabilities.refresh());
+    }
+    get mode() {
+        return this.config.mode;
+    }
+    /** Attach or detach the host model service without rebuilding the engine. */
+    useLlm(source) {
+        const count = this.capabilities.setSource(source);
+        this.health.noteCapabilities({ llm: source !== undefined });
+        this.health.noteModels(count);
+    }
+    useAgents(source) {
+        this.agents = source;
+        this.health.noteCapabilities({ agents: source !== undefined });
+    }
+    noteDsBot(attached) {
+        this.health.noteCapabilities({ dsBot: attached });
+    }
+    classify(operation) {
+        return classifyOperation(operation);
+    }
+    route(operation, options = {}) {
+        const decision = this.router.route(operation, options);
+        this.health.noteBreakers(this.router.openBreakers().length);
+        return decision;
+    }
+    /** The next decision after a failure, or null when the ladder is exhausted. */
+    escalate(operation, decision, failureCode) {
+        const next = this.router.escalate(operation, decision, failureCode);
+        this.health.noteBreakers(this.router.openBreakers().length);
+        return next;
+    }
+    /** Apply a decision to a live agent. The caller must do this between steps; changing a
+     * route after a step has begun is rejected by the host loop. */
+    async applyToAgent(agent, decision) {
+        if (decision.route === null)
+            return { applied: false, reason: decision.reason };
+        const select = agent.model?.select;
+        if (typeof select !== 'function')
+            return { applied: false, reason: 'this agent has no model selection API' };
+        const route = decision.route;
+        const selection = {
+            provider: route.provider,
+            model: route.model,
+            ...(route.reasoningEffort === undefined ? {} : { reasoningEffort: route.reasoningEffort }),
+        };
+        try {
+            await select.call(agent.model, selection);
+            return { applied: true };
+        }
+        catch (error) {
+            this.health.noteError(error);
+            this.logger.warn('aie: applying route failed:', describeError(error));
+            return { applied: false, reason: describeError(error) };
+        }
+    }
+    /** Find a live agent by id when the host's agents service is attached. */
+    findAgent(agentId) {
+        try {
+            return this.agents?.get?.(agentId);
+        }
+        catch {
+            return undefined;
+        }
+    }
+    recordAttempt(input) {
+        const usd = input.usage === undefined ? undefined : estimateCost(this.rates.find(input.route.provider, input.route.model), input.usage);
+        const attempt = {
+            at: input.at ?? new Date().toISOString(),
+            route: input.route,
+            routeClass: input.routeClass,
+            category: input.category,
+            ok: input.ok,
+            ...(input.taskId === undefined ? {} : { taskId: input.taskId }),
+            ...(input.agentId === undefined ? {} : { agentId: input.agentId }),
+            ...(input.failureCode === undefined ? {} : { failureCode: input.failureCode }),
+            ...(input.latencyMs === undefined ? {} : { latencyMs: input.latencyMs }),
+            ...(input.usage === undefined ? {} : { usage: input.usage }),
+            ...(usd === undefined ? {} : { costUsd: usd }),
+        };
+        this.router.recordAttempt(attempt);
+        this.health.noteBreakers(this.router.openBreakers().length);
+        return attempt;
+    }
+    budget(taskId) {
+        const spend = this.metrics.taskSpend(taskId);
+        const { maxCostUsdPerTask, maxLlmCallsPerTask } = this.config.limits;
+        const costExhausted = maxCostUsdPerTask !== undefined && spend.costUsd >= maxCostUsdPerTask;
+        const callsExhausted = maxLlmCallsPerTask !== undefined && spend.attempts >= maxLlmCallsPerTask;
+        return {
+            taskId,
+            costUsd: spend.costUsd,
+            attempts: spend.attempts,
+            pricedAttempts: spend.priced,
+            ...(maxCostUsdPerTask === undefined ? {} : { maxCostUsdPerTask }),
+            ...(maxLlmCallsPerTask === undefined ? {} : { maxLlmCallsPerTask }),
+            exhausted: costExhausted || callsExhausted,
+        };
+    }
+    status() {
+        return {
+            mode: this.mode,
+            health: this.health.report(),
+            models: { ...this.config.models },
+            breakers: this.router.openBreakers(),
+            metrics: this.metrics.summary(),
+        };
+    }
+    summary(limit = 20) {
+        return { metrics: this.metrics.summary(), recent: this.metrics.recentAttempts(limit) };
+    }
+    dispose() {
+        this.metrics.reset();
+        this.useLlm(undefined);
+        this.useAgents(undefined);
+    }
+}

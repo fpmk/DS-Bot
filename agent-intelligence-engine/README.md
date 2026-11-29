@@ -1,0 +1,129 @@
+# Agent Intelligence Engine (AIE)
+
+An independent intelligence layer for [DS Bot](../ds-bot/) and other DeepSeek Harness (DSH)
+agents. It decides which model serves each operation, records what that decision cost, and
+reports why it was made.
+
+Status: **preview, phases 2–3 of the plan in
+[`docs/plans/2026-11-29-agent-intelligence-engine.md`](../docs/plans/2026-11-29-agent-intelligence-engine.md)**.
+The engine, its tools, its DSH plugin entry and its DS Bot adapter are implemented and tested.
+Browser intelligence, visual recognition and autonomous UI testing are not implemented yet, and
+`mode: "managed"` currently behaves like `assisted`: it plans and routes, it does not own a turn.
+
+## What it does
+
+- **Capability-based model routing.** Classifies an operation from deterministic signals, asks
+  the host's model service what each configured route can do (image input, context window,
+  reasoning efforts), and picks a route. Nothing is hardcoded: routes and prices are configuration.
+- **Escalation and fallback.** A failed fast route can move to a stronger class; a route whose
+  circuit breaker is open is skipped; an unconfigured class falls back instead of failing.
+- **Cost and outcome accounting.** Every attempt can record tokens, latency and outcome; the
+  engine prices it from your price list and reports per-route, per-class and per-task figures.
+- **Passive tools.** `aie_status`, `aie_route` and `aie_metrics` are available to agents. Nothing
+  changes unless a tool is called or `apply: true` is requested.
+
+## What it does not do
+
+- It does not write provider adapters. Providers come from DSH adapters
+  (`dsh-llm-deepseek`, `dsh-llm-pi-ai`); a route is a `provider/model` pair or an alias.
+- It does not route automatically unless `routing.autoRoute` is on. That switch is experimental:
+  a route can only change at a step boundary, and the engine does not yet listen to step events.
+- It does not persist metrics to disk. The ledger is in memory and is rebuilt per process.
+- Prices are estimates from your configuration. DSH publishes no prices, so an unpriced route
+  reports `undefined` cost rather than an invented number.
+
+## Install
+
+As a DSH bundle:
+
+```sh
+dsh plugin --profile <profile> add agent-intelligence-engine
+```
+
+The bundle patch mounts one row (`agent-intelligence-engine`). When DS Bot is installed in the
+same profile, the engine also registers a DS Bot plugin row so `aie_*` tools can be switched off
+per Bot and appear in the plugin panel. With DS Bot absent it still provides its service and tools
+to any DSH agent. Removing the package removes both; DS Bot is unaffected either way.
+
+## Configure
+
+```yaml
+- id: agent-intelligence-engine
+  name: agent-intelligence-engine
+  config:
+    mode: assisted
+    models:
+      fast: deepseek/deepseek-flash
+      economy: qwen/qwen-flash
+      reasoning: deepseek/deepseek-pro
+      vision: gemini/gemini-flash
+    modelAliases:
+      cheap: { provider: qwen, model: qwen-flash }
+    pricing:
+      - provider: deepseek
+        model: deepseek-flash
+        inputPerMillion: 0.10
+        cachedInputPerMillion: 0.02
+        outputPerMillion: 0.40
+        updatedAt: '2026-11-29'
+        source: provider price page
+    routing:
+      maxEscalationsPerTask: 2
+      breakerFailureThreshold: 3
+      breakerCooldownMs: 60000
+    limits:
+      maxConcurrentTasks: 2
+      maxCostUsdPerTask: 0.25
+      maxLlmCallsPerTask: 40
+```
+
+`models` accepts `provider/model`, an alias name, or `{ provider, model, reasoningEffort? }`.
+An invalid configuration fails plugin activation with the exact path, for example
+`Invalid configuration at config.mode: must be one of passive, assisted, managed`.
+
+## Tools
+
+| Tool | Use |
+| --- | --- |
+| `aie_status` | Mode, health, configured routes, open breakers, metrics summary |
+| `aie_route` | Classify and route one operation; `apply: true` with `agentId` applies the decision to a live agent between steps |
+| `aie_metrics` | Metrics and, with `taskId`, that task's budget report |
+
+## Programmatic API
+
+```ts
+import { AgentIntelligence } from 'agent-intelligence-engine'
+
+const engine = new AgentIntelligence({
+  config: { mode: 'assisted', models: { fast: 'deepseek/deepseek-flash' } },
+  llm: ctx.llm,
+})
+
+const decision = engine.route({ text: 'open the settings page', taskId: 't-1' })
+await engine.applyToAgent(agent, decision)          // between steps only
+
+engine.recordAttempt({ route: decision.route!, routeClass: decision.routeClass, category: decision.category, ok: true, taskId: 't-1', usage: { inputTokens: 900, outputTokens: 120 } })
+engine.budget('t-1')
+engine.status()
+```
+
+Inside DSH the same object is the `agentIntelligence` service, so other plugins can inject it
+instead of importing this package.
+
+## Development
+
+```sh
+npm ci          # TypeScript for the build
+npm run build   # src/ → lib/ (committed; the installed package runs lib/)
+npm test        # unit tests against lib/
+npm run lint    # oxlint from the repository's existing installation
+npm run check   # typecheck + lint + stale-build check + tests
+```
+
+`lib/` is committed because DSH requires Node ≥ 24.9 and Node does not strip types inside
+`node_modules`; the installed package must run compiled JavaScript. Change `src/`, run
+`npm run build`, and commit both.
+
+## Licence
+
+Apache-2.0, the same as DS Bot.

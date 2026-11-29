@@ -1,0 +1,55 @@
+{
+  "name": "agent-intelligence-engine",
+  "version": "0.1.0",
+  "description": "Independent intelligence layer for DS Bot and other DeepSeek Harness agents: model routing, execution verification and browser intelligence",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=24.9.0"
+  },
+  "main": "./lib/index.js",
+  "types": "./lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./core": {
+      "types": "./lib/core/index.d.ts",
+      "default": "./lib/core/index.js"
+    },
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "lib/",
+    "locale/*.json",
+    "cordis.patch.yml",
+    "icon.svg",
+    "README.md"
+  ],
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "agent",
+    "model-routing",
+    "browser-automation"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "pretest": "npm run build",
+    "test": "node --test test/*.test.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "node scripts/lint.mjs",
+    "check": "npm run typecheck && npm run lint && node scripts/check-build.mjs && npm test"
+  },
+  "devDependencies": {
+    "typescript": "~6.0.3"
+  }
+}

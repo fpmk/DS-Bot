@@ -1,0 +1,72 @@
+import { resolveConfig } from "../core/config.js";
+import { AieError, describeError } from "../core/errors.js";
+import { Logger } from "../core/logger.js";
+import { AgentIntelligence } from "../core/service.js";
+import { registerDsBotPlugin } from "../ds-bot/adapter.js";
+import { createTools } from "./tools.js";
+export const name = 'agent-intelligence-engine';
+export const inject = ['tools'];
+const SERVICE_NAME = 'agentIntelligence';
+function logSink(ctx) {
+    const logger = ctx.logger;
+    if (logger === undefined)
+        return console;
+    return {
+        error: (...args) => logger.error?.(...args),
+        warn: (...args) => logger.warn?.(...args),
+        info: (...args) => logger.info?.(...args),
+        debug: (...args) => logger.debug?.(...args),
+    };
+}
+/**
+ * DSH plugin entry. A bad configuration fails activation with a readable message; every
+ * runtime failure inside the engine is caught and reported, never allowed to break a turn.
+ */
+export function apply(ctx, rawConfig = {}) {
+    const config = resolveConfig(rawConfig);
+    const engine = new AgentIntelligence({ config, logger: new Logger(config.logLevel, logSink(ctx)) });
+    ctx.provide?.(SERVICE_NAME, engine);
+    const tools = ctx.get('tools');
+    if (tools === undefined)
+        throw new AieError('NO_TOOLS', 'the tools service is required and was not available');
+    ctx.effect(() => {
+        const disposers = createTools(engine).map(tool => tools.register(tool));
+        return () => {
+            for (const dispose of disposers.reverse()) {
+                if (typeof dispose === 'function') {
+                    try {
+                        dispose();
+                    }
+                    catch {
+                        // A half-removed tool must not keep the rest registered.
+                    }
+                }
+            }
+        };
+    }, 'aie:tools');
+    ctx.inject(['llm'], child => {
+        engine.useLlm(child.get('llm'));
+        child.effect(() => () => engine.useLlm(undefined), 'aie:llm');
+    });
+    ctx.inject(['agents'], child => {
+        engine.useAgents(child.get('agents'));
+        child.effect(() => () => engine.useAgents(undefined), 'aie:agents');
+    });
+    // DS Bot may mount before or after this row; inject waits for the service either way.
+    ctx.inject(['dsBotPlugins'], child => {
+        const dispose = registerDsBotPlugin(child);
+        engine.noteDsBot(dispose !== undefined);
+        child.effect(() => () => {
+            dispose?.();
+            engine.noteDsBot(false);
+        }, 'aie:ds-bot');
+    });
+    ctx.effect(() => () => {
+        try {
+            engine.dispose();
+        }
+        catch (error) {
+            ctx.logger?.warn?.('aie: dispose failed:', describeError(error));
+        }
+    }, 'aie:lifecycle');
+}

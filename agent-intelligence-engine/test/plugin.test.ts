@@ -1,0 +1,133 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { apply, AgentIntelligence, registerDsBotPlugin } from '../lib/index.js'
+
+interface Harness {
+  ctx: Record<string, unknown>
+  services: Map<string, unknown>
+  tools: Array<{ name: string; execute: (args: Record<string, unknown>, exec: unknown) => unknown }>
+  removed: string[]
+  disposers: Array<() => void>
+  injectors: Array<{ deps: string[]; callback: (ctx: unknown) => void }>
+}
+
+function harness(withTools = true): Harness {
+  const services = new Map<string, unknown>()
+  const tools: Harness['tools'] = []
+  const removed: string[] = []
+  const disposers: Array<() => void> = []
+  const injectors: Harness['injectors'] = []
+  const ctx: Record<string, unknown> = {
+    get: (name: string) => services.get(name),
+    provide: (name: string, value: unknown) => services.set(name, value),
+    effect: (callback: () => (() => void) | void) => {
+      const dispose = callback()
+      if (typeof dispose === 'function') disposers.push(dispose)
+      return dispose
+    },
+    inject: (deps: string[], callback: (child: unknown) => void) => {
+      injectors.push({ deps, callback })
+      return {}
+    },
+    logger: { warn: () => {}, error: () => {}, info: () => {}, debug: () => {} },
+  }
+  if (withTools) {
+    services.set('tools', {
+      register: (definition: { name: string }) => {
+        tools.push(definition as Harness['tools'][number])
+        return () => { removed.push(definition.name) }
+      },
+    })
+  }
+  return { ctx, services, tools, removed, disposers, injectors }
+}
+
+const llm = {
+  listModels: () => [{ provider: 'alpha', id: 'fast', inputModalities: ['text'] }],
+  resolveModelInfo: (provider: string, model: string) => ({ provider, id: model }),
+}
+
+test('apply provides the service and the passive tools', async () => {
+  const h = harness()
+  apply(h.ctx, { models: { fast: 'alpha/fast' } })
+  assert.ok(h.services.get('agentIntelligence') instanceof AgentIntelligence)
+  assert.deepEqual(h.tools.map(tool => tool.name).sort(), ['aie_metrics', 'aie_route', 'aie_status'])
+  const status = h.tools.find(tool => tool.name === 'aie_status')!
+  const report = JSON.parse(String(status.execute({}, {})))
+  assert.equal(report.mode, 'passive')
+  assert.equal(report.health.state, 'degraded') // no llm service attached yet
+  const route = JSON.parse(String(await h.tools.find(tool => tool.name === 'aie_route')!.execute({ objective: 'hello' }, {})))
+  assert.equal(route.route.provider, 'alpha')
+})
+
+test('the llm service is attached when it appears and detached on unload', () => {
+  const h = harness()
+  apply(h.ctx, {})
+  h.services.set('llm', llm)
+  const injector = h.injectors.find(entry => entry.deps.includes('llm'))!
+  injector.callback(h.ctx)
+  const engine = h.services.get('agentIntelligence') as AgentIntelligence
+  assert.equal(engine.status().health.capabilities.llm, true)
+  assert.equal(engine.status().health.modelsKnown, 1)
+})
+
+test('a missing tools service fails with a clear error', () => {
+  const h = harness(false)
+  assert.throws(() => apply(h.ctx, {}), /tools service is required/)
+})
+
+test('an invalid configuration fails activation', () => {
+  const h = harness()
+  assert.throws(() => apply(h.ctx, { mode: 'turbo' }), /config\.mode/)
+})
+
+test('unloading removes tools and disposes the engine', () => {
+  const h = harness()
+  apply(h.ctx, {})
+  for (const dispose of h.disposers.reverse()) dispose()
+  assert.deepEqual(h.removed.sort(), ['aie_metrics', 'aie_route', 'aie_status'])
+})
+
+test('the DS Bot adapter registers a per-Bot switchable plugin row', () => {
+  const registered: Array<Record<string, unknown>> = []
+  let disposed = false
+  const h = harness()
+  h.services.set('dsBotPlugins', {
+    defineBotPlugin: (spec: unknown) => spec,
+    registerPlugin: (descriptor: unknown) => {
+      registered.push(descriptor as Record<string, unknown>)
+      return () => { disposed = true }
+    },
+  })
+  const dispose = registerDsBotPlugin(h.ctx as never)
+  assert.equal(registered.length, 1)
+  const descriptor = registered[0]!
+  assert.equal(descriptor.id, 'agent-intelligence-engine')
+  assert.deepEqual(descriptor.toolPrefixes, ['aie_'])
+  assert.equal(descriptor.supportsPerBot, true)
+  assert.equal(typeof descriptor.mount, 'function')
+  const handle = (descriptor.mount as () => { dispose: () => void })()
+  handle.dispose()
+  dispose?.()
+  assert.equal(disposed, true)
+})
+
+test('the adapter is a no-op without DS Bot', () => {
+  const h = harness()
+  assert.equal(registerDsBotPlugin(h.ctx as never), undefined)
+})
+
+test('the dsBotPlugins injector attaches and detaches the row', () => {
+  const h = harness()
+  let disposed = false
+  apply(h.ctx, {})
+  h.services.set('dsBotPlugins', {
+    registerPlugin: () => () => { disposed = true },
+  })
+  const injector = h.injectors.find(entry => entry.deps.includes('dsBotPlugins'))!
+  injector.callback(h.ctx)
+  const engine = h.services.get('agentIntelligence') as AgentIntelligence
+  assert.equal(engine.status().health.capabilities.dsBot, true)
+  for (const dispose of h.disposers.reverse()) dispose()
+  assert.equal(disposed, true)
+})

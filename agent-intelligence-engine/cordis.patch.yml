@@ -1,0 +1,8 @@
+# Mounts the Agent Intelligence Engine. It provides its service and tools to any
+# DSH agent; when DS Bot is present it also registers itself as a DS Bot plugin so
+# its tools can be switched off per Bot. Remove this row to disable it entirely:
+# nothing in DS Bot depends on it.
+- insert:
+    - id: agent-intelligence-engine
+      name: agent-intelligence-engine
+      config: {}

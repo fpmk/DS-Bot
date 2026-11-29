@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Agent Intelligence Engine",
+    "description": "Routes each operation to the right model, verifies execution, and adds browser intelligence for Bots."
+  }
+}

@@ -1,0 +1,96 @@
+import type { AieConfig } from './config.ts';
+import { HealthTracker } from './health.ts';
+import { Logger } from './logger.ts';
+import { MetricsStore } from './metrics.ts';
+import type { CapabilitySource } from './router/capabilities.ts';
+import { CapabilityIndex } from './router/capabilities.ts';
+import { RateTable } from './router/cost.ts';
+import { ModelRouter } from './router/router.ts';
+import type { RouteOptions } from './router/router.ts';
+import type { AttemptRecord, Classification, EngineHealth, IntegrationMode, MetricsSummary, Operation, OperationCategory, RouteClass, RouteDecision, RouteTarget, Usage } from './types.ts';
+export interface ModelSelectable {
+    model?: {
+        select(selection: {
+            provider: string;
+            model: string;
+            reasoningEffort?: string;
+        }): unknown;
+    };
+}
+export interface AgentLookup {
+    get?(id: string): unknown;
+    list?(): unknown[];
+}
+export interface ServiceOptions {
+    config?: unknown;
+    logger?: Logger;
+    llm?: CapabilitySource;
+    now?: () => number;
+}
+export interface AttemptInput {
+    route: RouteTarget;
+    routeClass: RouteClass;
+    category: OperationCategory;
+    ok: boolean;
+    taskId?: string;
+    agentId?: string;
+    failureCode?: string;
+    latencyMs?: number;
+    usage?: Usage;
+    at?: string;
+}
+export interface BudgetReport {
+    taskId: string;
+    costUsd: number;
+    attempts: number;
+    pricedAttempts: number;
+    maxCostUsdPerTask?: number;
+    maxLlmCallsPerTask?: number;
+    exhausted: boolean;
+}
+/**
+ * The engine's host-agnostic façade. Everything it returns is data; it never touches a
+ * session unless a caller explicitly applies a decision to an agent.
+ */
+export declare class AgentIntelligence {
+    readonly config: AieConfig;
+    readonly metrics: MetricsStore;
+    readonly capabilities: CapabilityIndex;
+    readonly rates: RateTable;
+    readonly router: ModelRouter;
+    readonly health: HealthTracker;
+    private readonly logger;
+    private agents;
+    constructor(options?: ServiceOptions);
+    get mode(): IntegrationMode;
+    /** Attach or detach the host model service without rebuilding the engine. */
+    useLlm(source: CapabilitySource | undefined): void;
+    useAgents(source: AgentLookup | undefined): void;
+    noteDsBot(attached: boolean): void;
+    classify(operation: Operation): Classification;
+    route(operation: Operation, options?: RouteOptions): RouteDecision;
+    /** The next decision after a failure, or null when the ladder is exhausted. */
+    escalate(operation: Operation, decision: RouteDecision, failureCode?: string): RouteDecision | null;
+    /** Apply a decision to a live agent. The caller must do this between steps; changing a
+     * route after a step has begun is rejected by the host loop. */
+    applyToAgent(agent: ModelSelectable, decision: RouteDecision): Promise<{
+        applied: boolean;
+        reason?: string;
+    }>;
+    /** Find a live agent by id when the host's agents service is attached. */
+    findAgent(agentId: string): unknown;
+    recordAttempt(input: AttemptInput): AttemptRecord;
+    budget(taskId: string): BudgetReport;
+    status(): {
+        mode: IntegrationMode;
+        health: EngineHealth;
+        models: AieConfig['models'];
+        breakers: ReturnType<ModelRouter['openBreakers']>;
+        metrics: MetricsSummary;
+    };
+    summary(limit?: number): {
+        metrics: MetricsSummary;
+        recent: AttemptRecord[];
+    };
+    dispose(): void;
+}

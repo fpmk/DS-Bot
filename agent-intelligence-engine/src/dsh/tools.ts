@@ -1,0 +1,97 @@
+import type { AgentIntelligence, ModelSelectable } from '../core/service.ts'
+import type { Operation, OperationCategory, RouteClass } from '../core/types.ts'
+import type { ToolDefinition } from './context.ts'
+
+const CATEGORIES: OperationCategory[] = [
+  'chat', 'extraction', 'navigation', 'browser', 'dom', 'vision',
+  'planning', 'debugging', 'recovery', 'verification', 'testing', 'unknown',
+]
+const CLASSES: RouteClass[] = ['default', 'fast', 'economy', 'reasoning', 'vision']
+
+function json(value: unknown): string {
+  return JSON.stringify(value, null, 2)
+}
+
+function stringArg(args: Record<string, unknown>, key: string): string | undefined {
+  const value = args[key]
+  return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined
+}
+
+function operationFromArgs(args: Record<string, unknown>): Operation {
+  const operation: Operation = {}
+  const objective = stringArg(args, 'objective')
+  if (objective !== undefined) operation.text = objective
+  const category = stringArg(args, 'category')
+  if (category !== undefined && CATEGORIES.includes(category as OperationCategory)) operation.category = category as OperationCategory
+  const routeClass = stringArg(args, 'routeClass')
+  if (routeClass !== undefined && CLASSES.includes(routeClass as RouteClass)) operation.routeClass = routeClass as RouteClass
+  if (typeof args.vision === 'boolean') operation.vision = args.vision
+  if (typeof args.tools === 'boolean') operation.tools = args.tools
+  const agentId = stringArg(args, 'agentId')
+  if (agentId !== undefined) operation.agentId = agentId
+  const taskId = stringArg(args, 'taskId')
+  if (taskId !== undefined) operation.taskId = taskId
+  return operation
+}
+
+/** The passive surface: read the engine, preview or explicitly apply a route. Nothing here
+ * changes a turn on its own. */
+export function createTools(engine: AgentIntelligence): ToolDefinition[] {
+  return [
+    {
+      name: 'aie_status',
+      description: 'Report the Agent Intelligence Engine state: integration mode, health, configured model routes, open circuit breakers and execution metrics.',
+      parameters: { type: 'object', properties: {}, additionalProperties: false },
+      execute: () => json(engine.status()),
+    },
+    {
+      name: 'aie_route',
+      description: 'Choose or preview the model route for one operation. With apply=true and agentId, the decision is applied to that agent for its next step; applying is only valid between steps.',
+      parameters: {
+        type: 'object',
+        properties: {
+          objective: { type: 'string', description: 'What the operation is about, in plain words.' },
+          category: { type: 'string', enum: CATEGORIES, description: 'Operation category, when the caller already knows it.' },
+          routeClass: { type: 'string', enum: CLASSES, description: 'Force a route class instead of letting the classifier choose.' },
+          vision: { type: 'boolean', description: 'The operation needs a model that accepts images.' },
+          tools: { type: 'boolean', description: 'The operation needs tool calling.' },
+          agentId: { type: 'string', description: 'Target agent for apply=true.' },
+          taskId: { type: 'string', description: 'Task id used for budgets and metrics.' },
+          apply: { type: 'boolean', description: 'Apply the decision to agentId instead of only returning it.' },
+        },
+        additionalProperties: false,
+      },
+      execute: async (args) => {
+        const operation = operationFromArgs(args)
+        const decision = engine.route(operation)
+        if (args.apply !== true) return json(decision)
+        const agentId = stringArg(args, 'agentId')
+        if (agentId === undefined) return json({ applied: false, reason: 'apply=true needs agentId', decision })
+        const agent = engine.findAgent(agentId) as ModelSelectable | undefined
+        if (agent === undefined) return json({ applied: false, reason: `no live agent ${agentId}`, decision })
+        const applied = await engine.applyToAgent(agent, decision)
+        return json({ ...applied, decision })
+      },
+    },
+    {
+      name: 'aie_metrics',
+      description: 'Read execution metrics: attempts, success rate, cost estimate, per-route and per-class breakdown, and per-task spend when taskId is given.',
+      parameters: {
+        type: 'object',
+        properties: {
+          taskId: { type: 'string', description: 'Limit the report to one task budget.' },
+          limit: { type: 'integer', minimum: 1, maximum: 200, description: 'How many recent attempts to include.' },
+        },
+        additionalProperties: false,
+      },
+      execute: (args) => {
+        const limit = typeof args.limit === 'number' ? Math.min(200, Math.max(1, Math.trunc(args.limit))) : 20
+        const taskId = stringArg(args, 'taskId')
+        return json({
+          ...engine.summary(limit),
+          ...(taskId === undefined ? {} : { budget: engine.budget(taskId) }),
+        })
+      },
+    },
+  ]
+}

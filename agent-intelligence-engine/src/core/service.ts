@@ -1,0 +1,226 @@
+import type { AieConfig } from './config.ts'
+import { resolveConfig } from './config.ts'
+import { describeError } from './errors.ts'
+import { HealthTracker } from './health.ts'
+import { Logger } from './logger.ts'
+import { MetricsStore } from './metrics.ts'
+import type { CapabilitySource } from './router/capabilities.ts'
+import { CapabilityIndex } from './router/capabilities.ts'
+import { estimateCost, RateTable } from './router/cost.ts'
+import { classify as classifyOperation } from './router/classifier.ts'
+import { ModelRouter } from './router/router.ts'
+import type { RouteOptions } from './router/router.ts'
+import type {
+  AttemptRecord,
+  Classification,
+  EngineHealth,
+  IntegrationMode,
+  MetricsSummary,
+  Operation,
+  OperationCategory,
+  RouteClass,
+  RouteDecision,
+  RouteTarget,
+  Usage,
+} from './types.ts'
+
+export interface ModelSelectable {
+  model?: { select(selection: { provider: string; model: string; reasoningEffort?: string }): unknown }
+}
+
+export interface AgentLookup {
+  get?(id: string): unknown
+  list?(): unknown[]
+}
+
+export interface ServiceOptions {
+  config?: unknown
+  logger?: Logger
+  llm?: CapabilitySource
+  now?: () => number
+}
+
+export interface AttemptInput {
+  route: RouteTarget
+  routeClass: RouteClass
+  category: OperationCategory
+  ok: boolean
+  taskId?: string
+  agentId?: string
+  failureCode?: string
+  latencyMs?: number
+  usage?: Usage
+  at?: string
+}
+
+export interface BudgetReport {
+  taskId: string
+  costUsd: number
+  attempts: number
+  pricedAttempts: number
+  maxCostUsdPerTask?: number
+  maxLlmCallsPerTask?: number
+  exhausted: boolean
+}
+
+/**
+ * The engine's host-agnostic façade. Everything it returns is data; it never touches a
+ * session unless a caller explicitly applies a decision to an agent.
+ */
+export class AgentIntelligence {
+  readonly config: AieConfig
+  readonly metrics = new MetricsStore()
+  readonly capabilities: CapabilityIndex
+  readonly rates: RateTable
+  readonly router: ModelRouter
+  readonly health: HealthTracker
+  private readonly logger: Logger
+  private agents: AgentLookup | undefined
+
+  constructor(options: ServiceOptions = {}) {
+    this.config = resolveConfig(options.config)
+    this.logger = options.logger ?? new Logger(this.config.logLevel)
+    this.rates = new RateTable(this.config.pricing)
+    this.capabilities = new CapabilityIndex(options.llm)
+    this.health = new HealthTracker(this.config.mode)
+    this.router = new ModelRouter({
+      config: this.config,
+      capabilities: this.capabilities,
+      metrics: this.metrics,
+      rates: this.rates,
+      ...(options.now === undefined ? {} : { now: options.now }),
+    })
+    this.health.noteCapabilities({ llm: options.llm !== undefined, pricingCards: this.rates.size })
+    this.health.noteModels(this.capabilities.refresh())
+  }
+
+  get mode(): IntegrationMode {
+    return this.config.mode
+  }
+
+  /** Attach or detach the host model service without rebuilding the engine. */
+  useLlm(source: CapabilitySource | undefined): void {
+    const count = this.capabilities.setSource(source)
+    this.health.noteCapabilities({ llm: source !== undefined })
+    this.health.noteModels(count)
+  }
+
+  useAgents(source: AgentLookup | undefined): void {
+    this.agents = source
+    this.health.noteCapabilities({ agents: source !== undefined })
+  }
+
+  noteDsBot(attached: boolean): void {
+    this.health.noteCapabilities({ dsBot: attached })
+  }
+
+  classify(operation: Operation): Classification {
+    return classifyOperation(operation)
+  }
+
+  route(operation: Operation, options: RouteOptions = {}): RouteDecision {
+    const decision = this.router.route(operation, options)
+    this.health.noteBreakers(this.router.openBreakers().length)
+    return decision
+  }
+
+  /** The next decision after a failure, or null when the ladder is exhausted. */
+  escalate(operation: Operation, decision: RouteDecision, failureCode?: string): RouteDecision | null {
+    const next = this.router.escalate(operation, decision, failureCode)
+    this.health.noteBreakers(this.router.openBreakers().length)
+    return next
+  }
+
+  /** Apply a decision to a live agent. The caller must do this between steps; changing a
+   * route after a step has begun is rejected by the host loop. */
+  async applyToAgent(agent: ModelSelectable, decision: RouteDecision): Promise<{ applied: boolean; reason?: string }> {
+    if (decision.route === null) return { applied: false, reason: decision.reason }
+    const select = agent.model?.select
+    if (typeof select !== 'function') return { applied: false, reason: 'this agent has no model selection API' }
+    const route = decision.route
+    const selection = {
+      provider: route.provider,
+      model: route.model,
+      ...(route.reasoningEffort === undefined ? {} : { reasoningEffort: route.reasoningEffort }),
+    }
+    try {
+      await select.call(agent.model, selection)
+      return { applied: true }
+    } catch (error) {
+      this.health.noteError(error)
+      this.logger.warn('aie: applying route failed:', describeError(error))
+      return { applied: false, reason: describeError(error) }
+    }
+  }
+
+  /** Find a live agent by id when the host's agents service is attached. */
+  findAgent(agentId: string): unknown {
+    try {
+      return this.agents?.get?.(agentId)
+    } catch {
+      return undefined
+    }
+  }
+
+  recordAttempt(input: AttemptInput): AttemptRecord {
+    const usd = input.usage === undefined ? undefined : estimateCost(this.rates.find(input.route.provider, input.route.model), input.usage)
+    const attempt: AttemptRecord = {
+      at: input.at ?? new Date().toISOString(),
+      route: input.route,
+      routeClass: input.routeClass,
+      category: input.category,
+      ok: input.ok,
+      ...(input.taskId === undefined ? {} : { taskId: input.taskId }),
+      ...(input.agentId === undefined ? {} : { agentId: input.agentId }),
+      ...(input.failureCode === undefined ? {} : { failureCode: input.failureCode }),
+      ...(input.latencyMs === undefined ? {} : { latencyMs: input.latencyMs }),
+      ...(input.usage === undefined ? {} : { usage: input.usage }),
+      ...(usd === undefined ? {} : { costUsd: usd }),
+    }
+    this.router.recordAttempt(attempt)
+    this.health.noteBreakers(this.router.openBreakers().length)
+    return attempt
+  }
+
+  budget(taskId: string): BudgetReport {
+    const spend = this.metrics.taskSpend(taskId)
+    const { maxCostUsdPerTask, maxLlmCallsPerTask } = this.config.limits
+    const costExhausted = maxCostUsdPerTask !== undefined && spend.costUsd >= maxCostUsdPerTask
+    const callsExhausted = maxLlmCallsPerTask !== undefined && spend.attempts >= maxLlmCallsPerTask
+    return {
+      taskId,
+      costUsd: spend.costUsd,
+      attempts: spend.attempts,
+      pricedAttempts: spend.priced,
+      ...(maxCostUsdPerTask === undefined ? {} : { maxCostUsdPerTask }),
+      ...(maxLlmCallsPerTask === undefined ? {} : { maxLlmCallsPerTask }),
+      exhausted: costExhausted || callsExhausted,
+    }
+  }
+
+  status(): {
+    mode: IntegrationMode
+    health: EngineHealth
+    models: AieConfig['models']
+    breakers: ReturnType<ModelRouter['openBreakers']>
+    metrics: MetricsSummary
+  } {
+    return {
+      mode: this.mode,
+      health: this.health.report(),
+      models: { ...this.config.models },
+      breakers: this.router.openBreakers(),
+      metrics: this.metrics.summary(),
+    }
+  }
+
+  summary(limit = 20): { metrics: MetricsSummary; recent: AttemptRecord[] } {
+    return { metrics: this.metrics.summary(), recent: this.metrics.recentAttempts(limit) }
+  }
+
+  dispose(): void {
+    this.metrics.reset()
+    this.useLlm(undefined)
+    this.useAgents(undefined)
+  }
+}
