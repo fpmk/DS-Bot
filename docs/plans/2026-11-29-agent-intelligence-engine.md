@@ -488,5 +488,11 @@ Phase 7 persistence landed: `aie_config persist: true` stores the editable confi
 and ignored instead of breaking activation. A GUI settings page is still absent — the tool is the
 current surface.
 
-Not done yet: the live vision model call and its tool, the autonomous test planner that writes
-checks, a GUI settings page, and the live agent-loop ordering test.
+Phase 6 planner landed: `planTest` asks a reasoning model for a JSON test plan (whitelisted
+actions, data-only conditions), validates every step and falls back to a template plan with the
+reason when the answer is unusable; `runTestPlan` executes it with code-driven assertions, evidence
+and the app/network/environment/infrastructure/uncertain classification. A model cannot introduce
+selectors or scripts: unknown actions are dropped and custom conditions are rejected.
+
+Not done yet: the live vision model call and its tool, the aie_test_run/aie_vision tools wired to
+DSH, a GUI settings page, and the live agent-loop ordering test.

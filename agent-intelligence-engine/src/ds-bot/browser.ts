@@ -1,4 +1,5 @@
 import { performAction } from '../browser/actions.ts'
+import { conditionFromJson, targetFromJson } from '../browser/conditions.ts'
 import { openPlaywrightSession } from '../browser/playwright.ts'
 import type { PlaywrightSession } from '../browser/playwright.ts'
 import { accessibleSummary } from '../browser/resolve.ts'
@@ -43,38 +44,12 @@ function numberArg(args: Record<string, unknown>, key: string): number | undefin
 }
 
 function targetFrom(args: Record<string, unknown>): Target {
-  const target: Target = {}
-  for (const key of ['ref', 'role', 'name', 'text'] as const) {
-    const value = textArg(args, key)
-    if (value !== undefined) target[key] = value
-  }
-  const x = numberArg(args, 'x')
-  const y = numberArg(args, 'y')
-  if (x !== undefined && y !== undefined) {
-    target.x = x
-    target.y = y
-  }
-  return target
+  return targetFromJson(args)
 }
 
 /** A condition is data so a model can request it; arbitrary code never crosses the tool boundary. */
 export function conditionFrom(value: unknown): Condition | undefined {
-  if (value === null || typeof value !== 'object') return undefined
-  const condition = value as Record<string, unknown>
-  if (condition.kind === 'url') {
-    const equals = textArg(condition, 'equals')
-    const contains = textArg(condition, 'contains')
-    return equals === undefined && contains === undefined ? undefined : { kind: 'url', ...(equals === undefined ? {} : { equals }), ...(contains === undefined ? {} : { contains }) }
-  }
-  if (condition.kind === 'text') {
-    const contains = textArg(condition, 'contains')
-    return contains === undefined ? undefined : { kind: 'text', contains, ...(condition.missing === true ? { missing: true } : {}) }
-  }
-  if (condition.kind === 'element') {
-    const state = condition.state === 'hidden' || condition.state === 'enabled' ? condition.state : 'visible'
-    return { kind: 'element', target: targetFrom(condition), state }
-  }
-  return undefined
+  return conditionFromJson(value)
 }
 
 function summarize(snapshot: Awaited<ReturnType<PlaywrightSession['snapshot']>>): Record<string, unknown> {

@@ -1,4 +1,5 @@
 import { performAction } from "../browser/actions.js";
+import { conditionFromJson, targetFromJson } from "../browser/conditions.js";
 import { openPlaywrightSession } from "../browser/playwright.js";
 import { accessibleSummary } from "../browser/resolve.js";
 import { runUiTest } from "../testing/ui.js";
@@ -13,39 +14,11 @@ function numberArg(args, key) {
     return typeof args[key] === 'number' && Number.isFinite(args[key]) ? args[key] : undefined;
 }
 function targetFrom(args) {
-    const target = {};
-    for (const key of ['ref', 'role', 'name', 'text']) {
-        const value = textArg(args, key);
-        if (value !== undefined)
-            target[key] = value;
-    }
-    const x = numberArg(args, 'x');
-    const y = numberArg(args, 'y');
-    if (x !== undefined && y !== undefined) {
-        target.x = x;
-        target.y = y;
-    }
-    return target;
+    return targetFromJson(args);
 }
 /** A condition is data so a model can request it; arbitrary code never crosses the tool boundary. */
 export function conditionFrom(value) {
-    if (value === null || typeof value !== 'object')
-        return undefined;
-    const condition = value;
-    if (condition.kind === 'url') {
-        const equals = textArg(condition, 'equals');
-        const contains = textArg(condition, 'contains');
-        return equals === undefined && contains === undefined ? undefined : { kind: 'url', ...(equals === undefined ? {} : { equals }), ...(contains === undefined ? {} : { contains }) };
-    }
-    if (condition.kind === 'text') {
-        const contains = textArg(condition, 'contains');
-        return contains === undefined ? undefined : { kind: 'text', contains, ...(condition.missing === true ? { missing: true } : {}) };
-    }
-    if (condition.kind === 'element') {
-        const state = condition.state === 'hidden' || condition.state === 'enabled' ? condition.state : 'visible';
-        return { kind: 'element', target: targetFrom(condition), state };
-    }
-    return undefined;
+    return conditionFromJson(value);
 }
 function summarize(snapshot) {
     return {
