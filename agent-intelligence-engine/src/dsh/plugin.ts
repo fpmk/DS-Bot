@@ -5,6 +5,7 @@ import type { LogSink } from '../core/logger.ts'
 import { AgentIntelligence } from '../core/service.ts'
 import { registerDsBotPlugin } from '../ds-bot/adapter.ts'
 import { installAutoRouter } from './auto-router.ts'
+import { createModelCall } from './model-call.ts'
 import type { DshContext, ToolsService } from './context.ts'
 import { createTools } from './tools.ts'
 
@@ -66,7 +67,10 @@ export function apply(ctx: DshContext, rawConfig: unknown = {}): void {
 
   ctx.inject(['llm'], child => {
     try {
-      engine.useLlm(child.get('llm') as Parameters<AgentIntelligence['useLlm']>[0])
+      const llm = child.get('llm')
+      engine.useLlm(llm as Parameters<AgentIntelligence['useLlm']>[0])
+      const complete = createModelCall(llm)
+      if (complete !== undefined) engine.useHost({ complete })
       child.on?.('llm/models-updated', () => engine.refreshCapabilities())
       child.effect(() => () => engine.useLlm(undefined), 'aie:llm')
     } catch (error) {

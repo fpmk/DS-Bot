@@ -83,6 +83,33 @@ export function createTools(engine: AgentIntelligence): ToolDefinition[] {
       },
     },
     {
+      name: 'aie_execute',
+      description: 'Run a task through the execution engine: plan, route each model call, verify, recover, and return a structured report.',
+      parameters: {
+        type: 'object',
+        properties: {
+          objective: { type: 'string', description: 'The task to accomplish, in plain words.' },
+          taskId: { type: 'string', description: 'Task id used for budgets and metrics.' },
+          maxRetries: { type: 'integer', minimum: 0, maximum: 5, description: 'Retries per operation before the plan fails.' },
+        },
+        required: ['objective'],
+        additionalProperties: false,
+      },
+      output: TEXT_OUTPUT,
+      execute: async (args) => {
+        const objective = stringArg(args, 'objective')
+        if (objective === undefined) return json({ ok: false, error: 'objective is required' })
+        const taskId = stringArg(args, 'taskId')
+        const maxRetries = typeof args.maxRetries === 'number' ? Math.min(5, Math.max(0, Math.trunc(args.maxRetries))) : undefined
+        const report = await engine.execute({
+          objective,
+          ...(taskId === undefined ? {} : { taskId }),
+          ...(maxRetries === undefined ? {} : { maxRetries }),
+        })
+        return json(report)
+      },
+    },
+    {
       name: 'aie_metrics',
       description: 'Read execution metrics: attempts, success rate, cost estimate, per-route and per-class breakdown, and per-task spend when taskId is given.',
       parameters: {

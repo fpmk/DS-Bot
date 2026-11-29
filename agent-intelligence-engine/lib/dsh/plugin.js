@@ -4,6 +4,7 @@ import { Logger } from "../core/logger.js";
 import { AgentIntelligence } from "../core/service.js";
 import { registerDsBotPlugin } from "../ds-bot/adapter.js";
 import { installAutoRouter } from "./auto-router.js";
+import { createModelCall } from "./model-call.js";
 import { createTools } from "./tools.js";
 export const name = 'agent-intelligence-engine';
 export const inject = ['tools'];
@@ -61,7 +62,11 @@ export function apply(ctx, rawConfig = {}) {
     ctx.effect(() => installAutoRouter({ ctx, engine, logger, tools: toolsForRouting }), 'aie:auto-router');
     ctx.inject(['llm'], child => {
         try {
-            engine.useLlm(child.get('llm'));
+            const llm = child.get('llm');
+            engine.useLlm(llm);
+            const complete = createModelCall(llm);
+            if (complete !== undefined)
+                engine.useHost({ complete });
             child.on?.('llm/models-updated', () => engine.refreshCapabilities());
             child.effect(() => () => engine.useLlm(undefined), 'aie:llm');
         }

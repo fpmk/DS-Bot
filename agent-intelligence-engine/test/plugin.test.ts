@@ -51,7 +51,7 @@ test('apply provides the service and the passive tools', async () => {
   const h = harness()
   apply(h.ctx, { models: { fast: 'alpha/fast' } })
   assert.ok(h.services.get('agentIntelligence') instanceof AgentIntelligence)
-  assert.deepEqual(h.tools.map(tool => tool.name).sort(), ['aie_metrics', 'aie_route', 'aie_status'])
+  assert.deepEqual(h.tools.map(tool => tool.name).sort(), ['aie_execute', 'aie_metrics', 'aie_route', 'aie_status'])
   for (const tool of h.tools) {
     const definition = tool as unknown as { output?: { schema?: unknown; render?: unknown } }
     assert.ok(definition.output?.schema, `${tool.name} declares an output schema`)
@@ -74,6 +74,27 @@ test('the llm service is attached when it appears and detached on unload', () =>
   const engine = h.services.get('agentIntelligence') as AgentIntelligence
   assert.equal(engine.status().health.capabilities.llm, true)
   assert.equal(engine.status().health.modelsKnown, 1)
+})
+
+test('aie_execute runs a plan through the host model stream', async () => {
+  const h = harness()
+  apply(h.ctx, { mode: 'managed', models: { fast: 'alpha/fast' } })
+  h.services.set('llm', {
+    listProviders: () => ['alpha'],
+    listModels: () => [{ provider: 'alpha', id: 'fast', inputModalities: ['text'] }],
+    stream: async function* () {
+      yield { type: 'text-delta', index: 0, text: 'hi there' }
+      yield { type: 'usage', usage: { inputTokens: 10, outputTokens: 2 } }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    },
+  })
+  const injector = h.injectors.find(entry => entry.deps.includes('llm'))!
+  injector.callback(h.ctx)
+  const executeTool = h.tools.find(tool => tool.name === 'aie_execute')!
+  const report = JSON.parse(String(await executeTool.execute({ objective: 'say hi', taskId: 'p1' }, {})))
+  assert.equal(report.ok, true)
+  assert.equal(report.llmCalls, 1)
+  assert.equal(report.steps[0].output, 'hi there')
 })
 
 test('a throwing host service cannot break an injector', () => {
@@ -101,7 +122,7 @@ test('unloading removes tools and disposes the engine', () => {
   const h = harness()
   apply(h.ctx, {})
   for (const dispose of h.disposers.reverse()) dispose()
-  assert.deepEqual(h.removed.sort(), ['aie_metrics', 'aie_route', 'aie_status'])
+  assert.deepEqual(h.removed.sort(), ['aie_execute', 'aie_metrics', 'aie_route', 'aie_status'])
 })
 
 test('the DS Bot adapter registers a per-Bot switchable plugin row', () => {

@@ -445,5 +445,11 @@ Deviations found while implementing (all within the approved shape):
   text model, `reasoning` a model that advertises reasoning efforts (largest context as fallback),
   `vision` a model that accepts images. Config still wins per class.
 
+Phase 4 landed in the same branch: a host-agnostic execution engine (`plan → route → act →
+verify → recover → report`) with deterministic assertions, batched operations, per-task cost/call
+budgets, failure classes, escalation on retry, and an `aie_execute` tool whose model calls use the
+host's `llm.stream` through a small collector. The planner is template-based until phase 6 adds
+the test planner.
+
 Not done yet: browser provider, vision, UI testing, persistent traces, managed orchestration,
 benchmarks, and the two browser-gate host exports (phase 5).

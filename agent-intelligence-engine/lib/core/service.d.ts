@@ -8,6 +8,7 @@ import type { DerivedRoutes } from './router/derive.ts';
 import { RateTable } from './router/cost.ts';
 import { ModelRouter } from './router/router.ts';
 import type { RouteOptions } from './router/router.ts';
+import type { ExecutionHost, ExecutionOptions, ExecutionReport } from './execution/index.ts';
 import type { AttemptRecord, Classification, EngineHealth, IntegrationMode, MetricsSummary, Operation, OperationCategory, RouteClass, RouteDecision, RouteTarget, Usage } from './types.ts';
 export interface ModelSelectable {
     model?: {
@@ -63,11 +64,16 @@ export declare class AgentIntelligence {
     private readonly logger;
     private agents;
     private derived;
+    private host;
     constructor(options?: ServiceOptions);
     get mode(): IntegrationMode;
     /** Attach or detach the host model service without rebuilding the engine. */
     useLlm(source: CapabilitySource | undefined): void;
     useAgents(source: AgentLookup | undefined): void;
+    /** Supply or replace the hooks the execution engine calls (model calls, tools). */
+    useHost(host: ExecutionHost): void;
+    /** Run one plan: route operations, verify what code can verify, recover, report. */
+    execute(options: ExecutionOptions): Promise<ExecutionReport>;
     /** Re-discover models after the host reports a catalog change. */
     refreshCapabilities(): void;
     noteDsBot(attached: boolean): void;

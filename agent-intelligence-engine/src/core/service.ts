@@ -12,6 +12,8 @@ import { estimateCost, RateTable } from './router/cost.ts'
 import { classify as classifyOperation } from './router/classifier.ts'
 import { ModelRouter } from './router/router.ts'
 import type { RouteOptions } from './router/router.ts'
+import { ExecutionEngine } from './execution/index.ts'
+import type { ExecutionHost, ExecutionOptions, ExecutionReport } from './execution/index.ts'
 import type {
   AttemptRecord,
   Classification,
@@ -79,6 +81,7 @@ export class AgentIntelligence {
   private readonly logger: Logger
   private agents: AgentLookup | undefined
   private derived: DerivedRoutes = {}
+  private host: ExecutionHost = {}
 
   constructor(options: ServiceOptions = {}) {
     this.config = resolveConfig(options.config)
@@ -132,6 +135,23 @@ export class AgentIntelligence {
       this.health.noteError(error)
       this.logger.warn('aie: attaching the agents service failed:', describeError(error))
     }
+  }
+
+  /** Supply or replace the hooks the execution engine calls (model calls, tools). */
+  useHost(host: ExecutionHost): void {
+    this.host = { ...this.host, ...host }
+  }
+
+  /** Run one plan: route operations, verify what code can verify, recover, report. */
+  async execute(options: ExecutionOptions): Promise<ExecutionReport> {
+    const engine = new ExecutionEngine({
+      config: this.config,
+      router: this.router,
+      metrics: this.metrics,
+      rates: this.rates,
+      host: this.host,
+    })
+    return engine.run(options)
   }
 
   /** Re-discover models after the host reports a catalog change. */

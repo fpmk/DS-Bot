@@ -8,6 +8,7 @@ import { deriveRoutes } from "./router/derive.js";
 import { estimateCost, RateTable } from "./router/cost.js";
 import { classify as classifyOperation } from "./router/classifier.js";
 import { ModelRouter } from "./router/router.js";
+import { ExecutionEngine } from "./execution/index.js";
 /**
  * The engine's host-agnostic façade. Everything it returns is data; it never touches a
  * session unless a caller explicitly applies a decision to an agent.
@@ -22,6 +23,7 @@ export class AgentIntelligence {
     logger;
     agents;
     derived = {};
+    host = {};
     constructor(options = {}) {
         this.config = resolveConfig(options.config);
         this.logger = options.logger ?? new Logger(this.config.logLevel);
@@ -73,6 +75,21 @@ export class AgentIntelligence {
             this.health.noteError(error);
             this.logger.warn('aie: attaching the agents service failed:', describeError(error));
         }
+    }
+    /** Supply or replace the hooks the execution engine calls (model calls, tools). */
+    useHost(host) {
+        this.host = { ...this.host, ...host };
+    }
+    /** Run one plan: route operations, verify what code can verify, recover, report. */
+    async execute(options) {
+        const engine = new ExecutionEngine({
+            config: this.config,
+            router: this.router,
+            metrics: this.metrics,
+            rates: this.rates,
+            host: this.host,
+        });
+        return engine.run(options);
     }
     /** Re-discover models after the host reports a catalog change. */
     refreshCapabilities() {

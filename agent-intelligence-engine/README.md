@@ -23,7 +23,10 @@ Browser intelligence, visual recognition and autonomous UI testing are not imple
 - **Cost and outcome accounting.** Each turn records the route that actually ran, its usage from
   the host's message event, and its outcome; the engine prices it from your price list and reports
   per-route, per-class and per-task figures.
-- **Passive tools.** `aie_status`, `aie_route` and `aie_metrics` are available to agents. Nothing
+- **Execution engine.** `aie_execute` turns an objective into a plan, routes each model call,
+  verifies what code can verify, retries with a stronger route after a failure, enforces per-task
+  budgets and returns one structured report with per-step cost and failure class.
+- **Passive tools.** `aie_status`, `aie_route`, `aie_execute` and `aie_metrics` are available to agents. Nothing
   changes unless a tool is called or `apply: true` is requested.
 
 ## What it does not do
@@ -95,6 +98,7 @@ An invalid configuration fails plugin activation with the exact path, for exampl
 | --- | --- |
 | `aie_status` | Mode, health, configured routes, open breakers, metrics summary |
 | `aie_route` | Classify and route one operation; `apply: true` with `agentId` applies the decision to a live agent between steps |
+| `aie_execute` | Plan, act, verify, recover and report one task; model calls go through the routed host stream |
 | `aie_metrics` | Metrics and, with `taskId`, that task's budget report |
 
 ## Programmatic API
