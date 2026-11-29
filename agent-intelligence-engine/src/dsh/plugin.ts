@@ -71,6 +71,8 @@ export function apply(ctx: DshContext, rawConfig: unknown = {}): void {
   // within a second instead of waiting for the next turn or tool call.
   ctx.effect(() => {
     const timer = setInterval(syncSettings, 1_000)
+    // A settings poll must never keep a host (or a test) alive on its own.
+    ;(timer as { unref?: () => void }).unref?.()
     return () => clearInterval(timer)
   }, 'aie:settings-sync')
 

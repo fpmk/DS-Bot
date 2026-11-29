@@ -67,6 +67,7 @@ export function apply(ctx, rawConfig = {}) {
     // within a second instead of waiting for the next turn or tool call.
     ctx.effect(() => {
         const timer = setInterval(syncSettings, 1_000);
+        timer.unref?.();
         return () => clearInterval(timer);
     }, 'aie:settings-sync');
     const tools = ctx.get('tools');
