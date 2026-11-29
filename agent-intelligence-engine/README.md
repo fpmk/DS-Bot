@@ -96,13 +96,25 @@ to any DSH agent. Removing the package removes both; DS Bot is unaffected either
       maxLlmCallsPerTask: 40
 ```
 
-Runtime changes are possible without editing YAML: `aie_config` changes mode, routes, routing, limits
-and prices; with `persist: true` the editable subset is stored in `<DSH_HOME>/aie/config.json` and
-applied at the next boot (an invalid stored patch is reported and ignored).
-
 `models` accepts `provider/model`, an alias name, or `{ provider, model, reasoningEffort? }`.
 An invalid configuration fails plugin activation with the exact path, for example
 `Invalid configuration at config.mode: must be one of passive, assisted, managed`.
+
+## Settings page (GUI)
+
+**Settings → Agent Intelligence Engine** in DS Bot (or the DSH Plugins page where DS Bot is not
+installed) edits everything the engine needs:
+
+![Agent Intelligence Engine settings page](docs/settings-page.png)
+
+- integration mode, auto-routing on/off;
+- one route per class (`fast`, `economy`, `reasoning`, `vision`), empty meaning "derive from the
+  models DSH serves";
+- per-task cost and LLM-call budgets, and price cards as JSON.
+
+A save writes the profile's configuration and the running engine picks it up within about a second
+— no restart and no file editing. Provider routes and API keys are still **Settings → Models**:
+the engine routes to whatever DSH serves there. The `aie_config` tool remains for scripted use.
 
 ## Tools
 

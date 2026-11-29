@@ -514,6 +514,11 @@ reported `llm`, `agents` and `dsBot` attached, all five tools (`aie_status`, `ai
 `aie:browser` provider registered in the browser slot beside the builtins while `builtin:readonly`
 stayed active — the opt-in default held.
 
-Known follow-up, outside the phase plan: a GUI settings page. The `aie_config` tool with persistence
-is the current configuration surface; a page needs a DSH client half and a persisted settings
-namespace.
+The GUI settings page landed: the plugin exports a `Config` schema with volatile fields (a
+hand-written `client.js` module-loader artifact registers `Settings → Agent Intelligence Engine`,
+editing mode, auto-routing, the four route classes, budgets and price cards). A save writes the
+profile patch; volatile fields arrive as live references (`{ get() }`), and a one-second sync applies
+them to the running engine without a restart. Verified in a throwaway DS Bot profile with a
+headless browser: the section renders (`agent-intelligence-engine/docs/settings-page.png`
+captured from that run), a save reached the profile patch, and changing the mode in the page moved
+the running engine from `managed` to `assisted` within one sync tick.

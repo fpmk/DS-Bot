@@ -20,14 +20,17 @@
     },
     "./package.json": "./package.json",
     "./locale/*.json": "./locale/*.json",
-    "./icon": "./icon.svg"
+    "./icon": "./icon.svg",
+    "./client": "./client.js"
   },
   "files": [
     "lib/",
     "locale/*.json",
     "cordis.patch.yml",
     "icon.svg",
-    "README.md"
+    "README.md",
+    "client.js",
+    "docs/"
   ],
   "keywords": [
     "dsh-plugin",
@@ -39,6 +42,13 @@
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-settings"
+      ]
     }
   },
   "scripts": {
@@ -47,7 +57,8 @@
     "test": "node --test test/*.test.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "node scripts/lint.mjs",
-    "check": "npm run typecheck && npm run lint && node scripts/check-build.mjs && npm test"
+    "check": "npm run typecheck && npm run lint && npm run check:client && node scripts/check-build.mjs && npm test",
+    "check:client": "node scripts/check-client.mjs"
   },
   "devDependencies": {
     "typescript": "~6.0.3"

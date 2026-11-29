@@ -43,7 +43,7 @@ function usageOf(value) {
  * coming turn, on outcome it records what actually ran. Passive mode makes it a no-op,
  * so installing the engine never changes a turn unless the operator opted in.
  */
-export function installAutoRouter({ ctx, engine, logger, tools }) {
+export function installAutoRouter({ ctx, engine, logger, tools, beforeTurn }) {
     const states = new Map();
     const enabled = () => engine.mode !== 'passive' && engine.config.routing.autoRoute;
     const sessionEnabled = (sessionId) => {
@@ -79,6 +79,12 @@ export function installAutoRouter({ ctx, engine, logger, tools }) {
         }
     };
     const onClaimed = (payload) => {
+        try {
+            beforeTurn?.();
+        }
+        catch (error) {
+            logger.warn('aie: applying live settings failed: %s', describeError(error));
+        }
         if (!enabled())
             return;
         try {

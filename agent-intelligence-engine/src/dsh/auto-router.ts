@@ -34,6 +34,8 @@ export interface AutoRouterOptions {
   /** When present, a session that cannot see `aie_status` (the row is off for that Bot)
    * is left alone, so the per-Bot switch also switches routing off. */
   tools?: { get?: (name: string, scope?: string) => unknown }
+  /** Runs before each claimed turn, so live settings edits are applied first. */
+  beforeTurn?: () => void
 }
 
 const CLASSIFY_CHARS = 2_000
@@ -82,7 +84,7 @@ function usageOf(value: unknown): Usage | undefined {
  * coming turn, on outcome it records what actually ran. Passive mode makes it a no-op,
  * so installing the engine never changes a turn unless the operator opted in.
  */
-export function installAutoRouter({ ctx, engine, logger, tools }: AutoRouterOptions): () => void {
+export function installAutoRouter({ ctx, engine, logger, tools, beforeTurn }: AutoRouterOptions): () => void {
   const states = new Map<string, SessionState>()
   const enabled = (): boolean => engine.mode !== 'passive' && engine.config.routing.autoRoute
 
@@ -118,6 +120,11 @@ export function installAutoRouter({ ctx, engine, logger, tools }: AutoRouterOpti
   }
 
   const onClaimed = (payload: unknown): void => {
+    try {
+      beforeTurn?.()
+    } catch (error) {
+      logger.warn('aie: applying live settings failed: %s', describeError(error))
+    }
     if (!enabled()) return
     try {
       const input = payload as InboxPayload
