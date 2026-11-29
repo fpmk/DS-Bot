@@ -1,14 +1,24 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
+  clearFailedSends,
+  createBrowserController,
+  createDraftFiles,
   createFeedController,
+  createNavigationActions,
   createSessionStore,
+  createStoreActions,
   createTeamPull,
   createTeamStore,
+  createUpdateController,
   diffLiveRosterFields,
+  hasPendingFailedAttachments,
   indexRoster,
   partForRoster,
+  pendingFailedByChat,
+  pruneRemovedChatDrafts,
   seenKeyOf,
+  startComputerBridge,
 } from '../src/client/team-core/index.js'
 import { sectionFoldWrites } from '../src/client/team-actions.js'
 import { readRescuedForChat } from '../src/client/question-draft.js'
@@ -179,6 +189,212 @@ test('team-core session store and feed controller deduplicate replays and manage
   } finally {
     stop()
   }
+})
+
+test('team-core drafts manage draft files, failed-send reload guard, and removed chat pruning', () => {
+  clearFailedSends()
+  const pool = createDraftFiles()
+  const img = { name: 'shot.png', size: 12, type: 'image/png' }
+  const doc = { name: 'notes.txt', size: 4, type: 'text/plain' }
+  const ids = pool.restoreDraftFiles('bot-a', [img, { kind: 'file', file: doc }, null, {}])
+  assert.equal(ids.length, 2)
+  assert.deepEqual(pool.draftFiles(ids), [
+    { kind: 'image', file: img },
+    { kind: 'file', file: doc },
+  ])
+  pool.pruneBySessions(sid => sid !== 'bot-a')
+  assert.deepEqual(pool.draftFiles(ids), [])
+
+  const storage = makeStorage({ 'ds-bot:drafts': JSON.stringify({ 'bot-a': 'hello', 'bot-b': 'keep' }) })
+  const prunedChats = []
+  const questionDrafts = { pruneChats: chats => prunedChats.push(...chats) }
+  pendingFailedByChat.set('bot-a', [{ text: 'failed', items: [{ previewUrl: 'blob:a' }] }])
+  assert.equal(hasPendingFailedAttachments(), true)
+  pruneRemovedChatDrafts(['bot-a'], questionDrafts, { storage })
+  assert.deepEqual(prunedChats, ['bot-a'])
+  assert.equal(hasPendingFailedAttachments(), false)
+  assert.deepEqual(JSON.parse(storage.getItem('ds-bot:drafts')), { 'bot-b': 'keep' })
+})
+
+test('team-core navigation actions serialize recoverOpening and landOn across async pulls', async () => {
+  const storage = makeStorage()
+  const store = createTeamStore({ storage })
+  store.roster.set(indexRoster({
+    revision: 1,
+    bots: [{ id: 'bot-a', sessionId: 'bot-a-p1', parts: ['bot-a-p1'] }],
+    rooms: [],
+  }))
+  const landed = []
+  const recovered = []
+  const retried = []
+  const pullDeferred = Promise.withResolvers()
+  const nav = createNavigationActions({
+    call: async (name) => {
+      if (name === 'recover-session') {
+        store.roster.set(indexRoster({
+          revision: 2,
+          bots: [{ id: 'bot-a', sessionId: 'bot-a-p2', parts: ['bot-a-p1', 'bot-a-p2'] }],
+          rooms: [],
+        }))
+      }
+      return {}
+    },
+    after: p => p,
+    pull: async () => {
+      await pullDeferred.promise
+      store.roster.set(indexRoster({
+        revision: 3,
+        bots: [{ id: 'bot-a', sessionId: 'bot-a-p3', parts: ['bot-a-p1', 'bot-a-p2', 'bot-a-p3'] }],
+        rooms: [],
+      }))
+    },
+    store,
+    onRetry: target => retried.push(target),
+    onRecovered: sid => recovered.push(sid),
+    onLand: target => landed.push(target),
+  })
+
+  nav.actions.retryOpening('bot-a-p1')
+  assert.deepEqual(retried, ['bot-a-p1'])
+
+  await nav.actions.recoverOpening('bot-a')
+  assert.deepEqual(recovered, ['bot-a-p2'])
+
+  // Stale expectedSeq does not land.
+  nav.actions.landOn('bot-a', null, nav.actions.navSeq() - 1)
+  assert.deepEqual(landed, [])
+
+  // Async landOn waits for pull, then lands on the new part unless superseded.
+  const pendingLand = nav.actions.landOn('bot-a', { kind: 'bot', botId: 'bot-a', sessionId: 'bot-a-p2' })
+  pullDeferred.resolve()
+  await pendingLand
+  assert.deepEqual(landed, ['bot-a-p3'])
+})
+
+test('team-core update controller merges plugin, DSH, and ownApp updates without duplicate check calls', async () => {
+  const storage = makeStorage()
+  const store = createTeamStore({ storage })
+  const calls = []
+  let ownListener = null
+  const ctrl = createUpdateController({
+    call: async (name, body) => {
+      calls.push([name, body])
+      if (name === 'update-check') return { phase: 'available', latest: '0.4.3', current: '0.4.2' }
+      if (name === 'update-install') return { phase: 'installing' }
+      if (name === 'dsh-update-install') return { phase: 'installing', latest: '1.2.0' }
+      return {}
+    },
+    update: store.update,
+    getAppUpdates: () => null,
+    getOwnAppUpdates: () => ({
+      state: async () => ({ phase: 'idle', version: '0.4.2' }),
+      subscribe: (fn) => { ownListener = fn; return () => { ownListener = null } },
+      check: async () => { calls.push(['own-check']) },
+    }),
+  })
+  const stop = ctrl.start()
+  try {
+    await new Promise(resolve => setTimeout(resolve, 10))
+    assert.equal(store.update.getSnapshot().latest, '0.4.3')
+    assert.equal(store.update.getSnapshot().ownApp.version, '0.4.2')
+
+    const countBefore = calls.filter(([n]) => n === 'update-check').length
+    await ctrl.actions.checkUpdate()
+    const countAfter = calls.filter(([n]) => n === 'update-check').length
+    // Fresh checkUpdate must NOT trigger a second immediate update-check.
+    assert.equal(countAfter - countBefore, 1)
+
+    ownListener?.({ phase: 'available', version: '0.4.3' })
+    assert.equal(store.update.getSnapshot().ownApp.phase, 'available')
+    await ctrl.actions.checkOwnApp()
+    assert.equal(calls.some(([n]) => n === 'own-check'), true)
+  } finally {
+    stop()
+  }
+})
+
+test('team-core browser and computer controllers manage tabs, retains, cursor abort, and store actions', async () => {
+  const storage = makeStorage()
+  const store = createTeamStore({ storage })
+  store.roster.set({
+    ...indexRoster({
+      revision: 1,
+      browser: true,
+      computer: { enabled: true },
+      bots: [{ id: 'bot-a', name: 'Alpha', sessionId: 'bot-a', parts: ['bot-a'] }],
+      rooms: [],
+    }),
+    ready: true,
+  })
+  const storeActions = createStoreActions({ store, clearPanelYieldOnToggle: true })
+  store.setPanelYield(true)
+  storeActions.toggleLeftHidden()
+  assert.equal(store.ui.getSnapshot().panelYield, false)
+
+  const forgotten = []
+  const bridge = {
+    acquire: async key => ({ partition: `persist:${key}` }),
+    forget: async key => { forgotten.push(key) },
+    views: { hold: async () => {}, subscribe: () => () => {}, place: async () => {} },
+  }
+  const browser = createBrowserController({
+    call: (name, _body, signal) => {
+      if (name === 'browser-wait') {
+        return new Promise((_resolve, reject) => {
+          signal?.addEventListener('abort', () => reject(new Error('aborted')))
+        })
+      }
+      return Promise.resolve({})
+    },
+    store,
+    bridge,
+    onClosePanel: () => store.ui.set(s => ({ ...s, details: null })),
+  })
+  const stopBrowser = browser.start()
+  try {
+    browser.actions.openBrowser('bot-a')
+    assert.equal(store.ui.getSnapshot().view, 'browser')
+    assert.equal(store.ui.getSnapshot().details, 'bot-a')
+    assert.equal(browser.browserTabs.getSnapshot()['bot-a']?.ids?.length, 1)
+
+    // Removing bot-a reconciles browser panel back to details and forgets its partition.
+    store.roster.set({
+      ...indexRoster({ revision: 2, browser: true, computer: { enabled: true }, bots: [], rooms: [] }),
+      ready: true,
+    })
+    await new Promise(resolve => setTimeout(resolve, 10))
+    assert.equal(store.ui.getSnapshot().view, 'details')
+    assert.deepEqual(forgotten, ['bot:bot-a'])
+  } finally {
+    stopBrowser()
+  }
+
+  let cursorAborted = false
+  const computerRows = []
+  const stops = []
+  const stopComputer = startComputerBridge({
+    call: (name, _body, signal) => {
+      if (name === 'computer-cursor-wait') {
+        return new Promise((_resolve, reject) => {
+          signal?.addEventListener('abort', () => { cursorAborted = true; reject(new Error('aborted')) })
+        })
+      }
+      return Promise.resolve({})
+    },
+    store,
+    onStop: (botId, all) => stops.push([botId, all]),
+    appComputer: {
+      computer: payload => computerRows.push(payload),
+      computerCursor: () => {},
+      onComputerAction: (cb) => { cb({ kind: 'stop', botId: 'bot-a' }); return () => {} },
+    },
+  })
+  store.computer.set({ leases: [{ botId: 'bot-a', kind: 'foreground', appName: 'Safari' }], bots: {} })
+  await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(computerRows.at(-1)?.rows?.length, 1)
+  assert.deepEqual(stops, [['bot-a', false]])
+  stopComputer()
+  assert.equal(cursorAborted, true)
 })
 
 test('team-core pull preserves question drafts for rescue when session recovery replaces a surviving Bot part', async () => {
@@ -433,4 +649,225 @@ test('team-core feed controller start/stop is idempotent across duplicate starts
     stop2()
   }
   assert.deepEqual(closedCalls, [0, 1])
+})
+
+test('team-core update controller start/stop is idempotent, ignores stale stop, and guards null appUpdates', async () => {
+  const storage = makeStorage()
+  const store = createTeamStore({ storage })
+  const calls = []
+  let activeOwnSubs = 0
+  const ctrl = createUpdateController({
+    call: async (name) => {
+      calls.push(name)
+      if (name === 'update-install') return { phase: 'installing' }
+      return { phase: 'idle' }
+    },
+    update: store.update,
+    getAppUpdates: () => null,
+    getOwnAppUpdates: () => ({
+      state: async () => ({ phase: 'idle' }),
+      subscribe: () => {
+        activeOwnSubs += 1
+        return () => { activeOwnSubs -= 1 }
+      },
+    }),
+  })
+
+  // openAppUpdates is a safe no-op when appUpdates bridge is absent.
+  await ctrl.actions.openAppUpdates('0.4.2')
+
+  const stop1 = ctrl.start()
+  const stop2 = ctrl.start()
+  try {
+    // Second start must have torn down first start's subscriptions.
+    assert.equal(activeOwnSubs, 1)
+    // Calling stale stop1() must NOT reset wakeUpdate or break active run #2.
+    stop1()
+    assert.equal(activeOwnSubs, 1)
+
+    const checksBefore = calls.filter(n => n === 'update-check').length
+    await ctrl.actions.installUpdate()
+    await new Promise(resolve => setTimeout(resolve, 15))
+    const checksAfter = calls.filter(n => n === 'update-check').length
+    assert.equal(checksAfter > checksBefore, true, 'stale stop1 must not disable wakeUpdate for active run #2')
+  } finally {
+    stop2()
+  }
+  assert.equal(activeOwnSubs, 0)
+})
+
+test('team-core browser controller start/stop is idempotent and survives stop-then-restart cleanly', async () => {
+  const storage = makeStorage()
+  const store = createTeamStore({ storage })
+  store.roster.set({
+    ...indexRoster({
+      revision: 1,
+      browser: true,
+      bots: [{ id: 'bot-a', name: 'Alpha', sessionId: 'bot-a', parts: ['bot-a'] }],
+      rooms: [],
+    }),
+    ready: true,
+  })
+  let activeWaits = 0
+  let totalWaits = 0
+  let openViewCalls = 0
+  const bridge = {
+    acquire: async key => ({ partition: `persist:${key}` }),
+    forget: async () => {},
+    views: {
+      create: async () => { openViewCalls += 1 },
+      sync: async () => [],
+      hold: async () => {},
+      subscribe: () => () => {},
+      place: async () => {},
+      close: async () => {},
+    },
+  }
+  const browser = createBrowserController({
+    call: (name, _body, signal) => {
+      if (name === 'browser-wait') {
+        activeWaits += 1
+        totalWaits += 1
+        return new Promise((_resolve, reject) => {
+          signal?.addEventListener('abort', () => {
+            activeWaits -= 1
+            reject(new Error('aborted'))
+          })
+        })
+      }
+      return Promise.resolve({})
+    },
+    store,
+    bridge,
+    onClosePanel: () => store.ui.set(s => ({ ...s, details: null })),
+  })
+
+  // Duplicate start must tear down run #1 (no duplicate browser-wait loops) and ignore stale stop1.
+  const stop1 = browser.start()
+  const stop2 = browser.start()
+  await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(activeWaits, 1, 'duplicate start must not leave duplicate browser-wait polls')
+  stop1()
+  await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(activeWaits, 1, 'stale stop1 must not stop active run #2')
+  stop2()
+  await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(activeWaits, 0)
+
+  // Stop-then-restart (e.g. StrictMode double effect) must keep browser tabs & views working.
+  const stop3 = browser.start()
+  try {
+    await new Promise(resolve => setTimeout(resolve, 10))
+    assert.equal(activeWaits, 1, 'restarted controller must resume browser-wait polling')
+    assert.equal(totalWaits >= 3, true)
+    browser.actions.openBrowser('bot-a')
+    const tabId = browser.browserTabs.getSnapshot()['bot-a']?.active
+    assert.ok(tabId, 'restarted controller must still open tabs')
+    await browser.actions.browserShow(tabId, { left: 0, top: 0, width: 400, height: 300 })
+    assert.equal(openViewCalls >= 1, true, 'restarted controller must not stay permanently disposed')
+  } finally {
+    stop3()
+  }
+})
+
+test('team-core computer bridge skips backoff on intentional abort, refreshes tray on Bot rename/avatar, and uses fallback name', async () => {
+  const storage = makeStorage()
+  const store = createTeamStore({ storage })
+  store.roster.set({
+    ...indexRoster({
+      revision: 1,
+      computer: { enabled: true },
+      bots: [{ id: 'bot-a', name: 'Alpha', color: '#4d6bfe', sessionId: 'bot-a', parts: ['bot-a'] }],
+      rooms: [],
+    }),
+    ready: true,
+  })
+  const computerPayloads = []
+  let pollCount = 0
+  let abortFirst = null
+  const stop = startComputerBridge({
+    call: (name, _body, signal) => {
+      if (name === 'computer-cursor-wait') {
+        pollCount += 1
+        if (pollCount === 1) {
+          return new Promise((_resolve, reject) => {
+            signal?.addEventListener('abort', () => {
+              abortFirst = true
+              reject(new Error('aborted'))
+            })
+          })
+        }
+        return new Promise((_resolve, reject) => {
+          signal?.addEventListener('abort', () => reject(new Error('aborted')))
+        })
+      }
+      return Promise.resolve({})
+    },
+    store,
+    appComputer: {
+      computer: payload => computerPayloads.push(payload),
+      computerCursor: () => {},
+    },
+  })
+  try {
+    // Active lease for known bot-a and unknown bot-ghost.
+    store.computer.set({
+      leases: [
+        { botId: 'bot-a', kind: 'foreground', appName: 'Safari' },
+        { botId: 'bot-ghost', kind: 'background', appName: 'Finder' },
+      ],
+      bots: {},
+    })
+    assert.equal(computerPayloads.at(-1)?.rows?.[0]?.name, 'Alpha')
+    assert.equal(computerPayloads.at(-1)?.rows?.[1]?.name, 'a Bot')
+
+    // Renaming bot-a and changing its avatar refreshes tray rows automatically.
+    store.roster.set({
+      ...indexRoster({
+        revision: 2,
+        computer: { enabled: true },
+        bots: [{ id: 'bot-a', name: 'Alpha Prime', avatar: { image: 'data:image/png;base64,abc' }, sessionId: 'bot-a', parts: ['bot-a'] }],
+        rooms: [],
+      }),
+      ready: true,
+    })
+    assert.equal(computerPayloads.at(-1)?.rows?.[0]?.name, 'Alpha Prime')
+    assert.equal(computerPayloads.at(-1)?.rows?.[0]?.avatar, 'data:image/png;base64,abc')
+
+    // Toggling enabled true -> false -> true aborts poll #1 and starts poll #2 without 2000ms backoff.
+    await new Promise(resolve => setTimeout(resolve, 10))
+    assert.equal(pollCount, 1)
+    store.roster.set({ ...store.roster.getSnapshot(), computer: { enabled: false } })
+    store.roster.set({ ...store.roster.getSnapshot(), computer: { enabled: true } })
+    await new Promise(resolve => setTimeout(resolve, 60))
+    assert.equal(abortFirst, true)
+    assert.equal(pollCount, 2, 're-enabling after intentional abort must not wait 2000ms backoff')
+  } finally {
+    stop()
+  }
+})
+
+test('team-core navigation landOn always returns a Promise even on early exit', async () => {
+  const storage = makeStorage()
+  const store = createTeamStore({ storage })
+  store.roster.set(indexRoster({
+    revision: 1,
+    bots: [{ id: 'bot-a', sessionId: 'bot-a', parts: ['bot-a'] }],
+    rooms: [],
+  }))
+  const nav = createNavigationActions({
+    call: async () => ({}),
+    after: p => p,
+    pull: async () => false,
+    store,
+    onRetry: () => {},
+    onRecovered: () => {},
+    onLand: () => {},
+  })
+  const earlyMismatch = nav.actions.landOn('bot-a', null, 999)
+  assert.equal(typeof earlyMismatch?.then, 'function', 'landOn must return a Promise on expectedSeq mismatch')
+  await earlyMismatch
+  const fastLand = nav.actions.landOn('bot-a', null)
+  assert.equal(typeof fastLand?.then, 'function', 'landOn must return a Promise on direct land')
+  await fastLand
 })
