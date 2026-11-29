@@ -23,6 +23,11 @@ Browser intelligence, visual recognition and autonomous UI testing are not imple
 - **Cost and outcome accounting.** Each turn records the route that actually ran, its usage from
   the host's message event, and its outcome; the engine prices it from your price list and reports
   per-route, per-class and per-task figures.
+- **Visual understanding and UI testing (core).** A vision analyzer asks one routed model for
+  structured element targets and validates the answer (confidence, clamped coordinates, box and
+  alternatives); a pixel diff compares screenshots deterministically with tolerance and ignore
+  regions; a UI-test runner navigates, verifies declared checks in code, captures evidence and
+  classifies the first failure.
 - **Execution engine.** `aie_execute` turns an objective into a plan, routes each model call,
   verifies what code can verify, retries with a stronger route after a failure, enforces per-task
   budgets and returns one structured report with per-step cost and failure class.

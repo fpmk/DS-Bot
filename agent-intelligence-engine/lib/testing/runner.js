@@ -1,0 +1,73 @@
+const NETWORK = /net::err|dns|econn|enotfound|socket|network|failed to fetch|connection (refused|reset)/i;
+const ENVIRONMENT = /executable doesn't exist|browser (not found|closed)|launch|permission denied|enoent/i;
+const INFRA = /timeout|timed out|deadline|aborted/i;
+const APPLICATION = /assert|expected|condition|mismatch|not visible|disappeared/i;
+/** Deterministic first pass; a caller can supply a smarter classifier for uncertain cases. */
+export function classifyTestFailure(error, supplied) {
+    if (supplied !== undefined)
+        return supplied;
+    const message = error instanceof Error ? error.message : String(error);
+    if (NETWORK.test(message))
+        return 'network';
+    if (ENVIRONMENT.test(message))
+        return 'environment';
+    if (APPLICATION.test(message))
+        return 'application';
+    if (INFRA.test(message))
+        return 'infrastructure';
+    return 'uncertain';
+}
+/** Runs a test case step by step and stops at the first failure with a classified report. */
+export class TestRunner {
+    classify;
+    constructor(options = {}) {
+        this.classify = options.classify ?? (error => classifyTestFailure(error));
+    }
+    async run(testCase) {
+        const started = Date.now();
+        const results = [];
+        let failure;
+        for (const step of testCase.steps) {
+            const stepStarted = Date.now();
+            try {
+                const outcome = await step.run();
+                results.push({
+                    id: step.id,
+                    description: step.description,
+                    durationMs: Date.now() - stepStarted,
+                    ...outcome,
+                    ...(outcome.ok ? {} : { failureClass: classifyTestFailure(outcome.detail, outcome.failureClass) }),
+                });
+                if (!outcome.ok) {
+                    failure = results.at(-1)?.failureClass;
+                    break;
+                }
+            }
+            catch (error) {
+                const failureClass = this.classify(error);
+                results.push({
+                    id: step.id,
+                    description: step.description,
+                    durationMs: Date.now() - stepStarted,
+                    ok: false,
+                    detail: error instanceof Error ? error.message : String(error),
+                    failureClass,
+                });
+                failure = failureClass;
+                break;
+            }
+        }
+        const finished = Date.now();
+        return {
+            version: 1,
+            objective: testCase.objective,
+            ok: failure === undefined,
+            startedAt: new Date(started).toISOString(),
+            finishedAt: new Date(finished).toISOString(),
+            durationMs: finished - started,
+            steps: results,
+            ...(failure === undefined ? {} : { classification: failure }),
+            evidenceCount: results.filter(result => result.evidence !== undefined).length,
+        };
+    }
+}

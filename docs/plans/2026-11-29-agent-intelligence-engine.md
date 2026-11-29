@@ -464,5 +464,12 @@ provider (`aie:browser`) with five tools. The approved host change is in: `mount
 passes `authorize(action)` into `openSession`, so a custom session can ask the same write gate as
 the builtin one. `builtin:refs` stays the default; the provider is opt-in.
 
-Not done yet: vision (element recognition from screenshots / visual diff), UI testing, persistent
-traces, managed orchestration, the config surface, benchmarks.
+Phase 5c/6 core landed: a vision analyzer that validates the model's structured answer
+(confidence filter, coordinate clamping, fenced/prose JSON, alternatives) and a deterministic
+pixel diff with tolerance and ignore regions; and a UI-test runner that navigates, verifies
+declared checks in code, captures screenshot evidence, stops at the first failure and classifies it
+as application, network, environment, infrastructure or uncertain. Both are host-agnostic and
+covered by fake drivers/images. The live vision model call and the tool surface are not wired yet.
+
+Not done yet: wiring vision/test tools into DSH, the autonomous test planner, persistent traces,
+managed orchestration, the config surface, benchmarks.

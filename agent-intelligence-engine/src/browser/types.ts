@@ -58,6 +58,8 @@ export type Condition =
  * in the DSH entry; tests and other hosts can implement it with anything.
  */
 export interface BrowserDriver {
+  /** Navigation is optional: test hosts can drive an already-open page. */
+  goto?(url: string): Promise<void>
   snapshot(): Promise<Snapshot>
   click(target: Target): Promise<void>
   type(target: Target, text: string, submit?: boolean): Promise<void>
