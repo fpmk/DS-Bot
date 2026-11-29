@@ -39,6 +39,34 @@ window.__ModuleLoader__.load({
       }
     }
 
+    function routeOptions(catalog) {
+      const groups = catalog && Array.isArray(catalog.groups) ? catalog.groups : []
+      const options = []
+      const seen = new Set()
+      for (const group of groups) {
+        if (!group || typeof group.id !== 'string') continue
+        for (const model of Array.isArray(group.models) ? group.models : []) {
+          if (!model || typeof model.id !== 'string') continue
+          const value = group.id + '/' + model.id
+          if (seen.has(value)) continue
+          seen.add(value)
+          options.push({ value, label: (group.name || group.id) + ' · ' + (model.name || model.id) })
+        }
+      }
+      return options
+    }
+
+    function loadCatalog(ctx) {
+      try {
+        const remote = ctx.remote
+        const session = remote && remote.session
+        if (session === undefined || session === null || typeof session.modelCatalog !== 'function') return Promise.resolve([])
+        return session.modelCatalog().then(response => response && response.ok && response.value ? routeOptions(response.value) : []).catch(() => [])
+      } catch {
+        return Promise.resolve([])
+      }
+    }
+
     function pageFor(ctx) {
       const form = ctx.configForms.get(ENTRY_ID)
       const subscribe = listener => form.subscribe(listener)
@@ -49,7 +77,15 @@ window.__ModuleLoader__.load({
         const [draft, setDraft] = React.useState(null)
         const [message, setMessage] = React.useState('')
         const [busy, setBusy] = React.useState(false)
+        const [routes, setRoutes] = React.useState([])
+        const [custom, setCustom] = React.useState({})
         const seeded = React.useRef(undefined)
+
+        React.useEffect(() => {
+          let alive = true
+          void loadCatalog(ctx).then(options => { if (alive) setRoutes(options) })
+          return () => { alive = false }
+        }, [])
 
         React.useEffect(() => {
           if (state.status !== 'ready') return
@@ -90,18 +126,50 @@ window.__ModuleLoader__.load({
           }
         }
 
-        const field = (key, label, hint) => [
-          h('label', { key: key + '-l', style: style.label, htmlFor: 'aie-' + key }, label),
-          h('input', {
-            key: key + '-i', id: 'aie-' + key, style: style.input, value: current[key], disabled,
-            onChange: event => update(key, event.target.value),
-          }),
-          hint ? h('span', { key: key + '-h', style: style.hint }, hint) : null,
-        ]
+        const routeField = (key, label, hint) => {
+          const value = current[key]
+          const listed = routes.some(option => option.value === value)
+          const isCustom = custom[key] === true || (value !== '' && !listed)
+          const selectValue = isCustom ? '__custom__' : value
+          const select = routes.length === 0
+            ? h('input', {
+              key: key + '-i', id: 'aie-' + key, style: style.input, value, disabled,
+              placeholder: 'provider/model',
+              onChange: event => update(key, event.target.value),
+            })
+            : h('select', {
+              key: key + '-s', id: 'aie-' + key, style: style.input, value: selectValue, disabled,
+              onChange: event => {
+                const next = event.target.value
+                if (next === '__custom__') {
+                  setCustom(Object.assign({}, custom, { [key]: true }))
+                  update(key, '')
+                } else {
+                  setCustom(Object.assign({}, custom, { [key]: false }))
+                  update(key, next)
+                }
+              },
+            },
+              h('option', { value: '' }, 'Auto — derive from the served models'),
+              ...routes.map(option => h('option', { key: option.value, value: option.value }, option.label)),
+              h('option', { value: '__custom__' }, 'Custom route…'))
+          return [
+            h('label', { key: key + '-l', style: style.label, htmlFor: 'aie-' + key }, label),
+            h('div', { key: key + '-w', style: { display: 'flex', flexDirection: 'column', gap: '6px' } },
+              select,
+              isCustom && routes.length > 0
+                ? h('input', {
+                  key: key + '-c', style: style.input, value, disabled, placeholder: 'provider/model',
+                  onChange: event => update(key, event.target.value),
+                })
+                : null),
+            hint ? h('span', { key: key + '-h', style: style.hint }, hint) : null,
+          ]
+        }
 
         return h('div', { style: style.page },
           h('h2', { style: style.title }, 'Agent Intelligence Engine'),
-          h('p', { style: style.note }, 'Routes each operation to a model, verifies execution and records cost. Leaving a model field empty derives that route from the models DSH serves.'),
+          h('p', { style: style.note }, 'Routes each operation to a model, verifies execution and records cost. Pick a route from the models your DS Bot is connected to, leave it on Auto to derive it from the served models, or choose Custom route to type one.'),
           h('div', { style: style.row },
             h('label', { htmlFor: 'aie-mode', style: style.label }, 'Mode'),
             h('select', {
@@ -117,10 +185,10 @@ window.__ModuleLoader__.load({
               onChange: event => update('autoRoute', event.target.checked),
             }),
             h('span', { style: style.hint }, 'Only acts outside passive mode.'),
-            field('fast', 'Fast route', 'Simple commands, navigation and DOM work.'),
-            field('economy', 'Economy route', 'Cheap bulk or extraction work.'),
-            field('reasoning', 'Reasoning route', 'Planning, debugging, recovery and test analysis.'),
-            field('vision', 'Vision route', 'Screenshots and visual element recognition; must accept images.')),
+            routeField('fast', 'Fast route', 'Simple commands, navigation and DOM work.'),
+            routeField('economy', 'Economy route', 'Cheap bulk or extraction work.'),
+            routeField('reasoning', 'Reasoning route', 'Planning, debugging, recovery and test analysis.'),
+            routeField('vision', 'Vision route', 'Screenshots and visual element recognition; must accept images.')),
           h('div', { style: style.row },
             h('label', { htmlFor: 'aie-cost', style: style.label }, 'Cost budget / task (USD)'),
             h('input', { id: 'aie-cost', type: 'number', min: 0, step: '0.01', style: style.input, value: current.maxCostUsdPerTask, disabled, onChange: event => update('maxCostUsdPerTask', event.target.value) }),
@@ -141,7 +209,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'configForms'],
+      inject: ['slots', 'configForms', 'remote', 'remote.session'],
       apply(ctx) {
         return ctx.effect(() => ctx.configForms.whileServed([ENTRY_ID], () => ctx.slots.inject('settings.section', () => ctx.slots.register({
           name: 'settings.section',

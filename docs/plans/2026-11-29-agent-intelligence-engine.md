@@ -516,7 +516,9 @@ stayed active — the opt-in default held.
 
 The GUI settings page landed: the plugin exports a `Config` schema with volatile fields (a
 hand-written `client.js` module-loader artifact registers `Settings → Agent Intelligence Engine`,
-editing mode, auto-routing, the four route classes, budgets and price cards). A save writes the
+editing mode, auto-routing, the four route classes (picked from the live model catalog, including
+the local-agent routes DS Bot connects, with Auto and a custom escape hatch), budgets and price
+cards). A save writes the
 profile patch; volatile fields arrive as live references (`{ get() }`), and a one-second sync applies
 them to the running engine without a restart. Verified in a throwaway DS Bot profile with a
 headless browser: the section renders (`agent-intelligence-engine/docs/settings-page.png`

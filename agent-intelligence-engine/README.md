@@ -108,8 +108,9 @@ installed) edits everything the engine needs:
 ![Agent Intelligence Engine settings page](docs/settings-page.png)
 
 - integration mode, auto-routing on/off;
-- one route per class (`fast`, `economy`, `reasoning`, `vision`), empty meaning "derive from the
-  models DSH serves";
+- one route per class (`fast`, `economy`, `reasoning`, `vision`) chosen from a dropdown of the
+  models DS Bot is connected to, with **Auto** to derive it from the served models and a
+  **Custom route…** escape hatch;
 - per-task cost and LLM-call budgets, and price cards as JSON.
 
 A save writes the profile's configuration and the running engine picks it up within about a second
