@@ -8,6 +8,7 @@ import type { DerivedRoutes } from './router/derive.ts';
 import { RateTable } from './router/cost.ts';
 import { ModelRouter } from './router/router.ts';
 import type { RouteOptions } from './router/router.ts';
+import type { ConfigStore } from '../config/index.ts';
 import type { ExecutionHost, ExecutionOptions, ExecutionReport } from './execution/index.ts';
 import type { AttemptRecord, Classification, EngineHealth, IntegrationMode, MetricsSummary, Operation, OperationCategory, RouteClass, RouteDecision, RouteTarget, Usage } from './types.ts';
 export interface ModelSelectable {
@@ -61,6 +62,7 @@ export declare class AgentIntelligence {
     private agents;
     private derived;
     private host;
+    private configStore;
     get config(): AieConfig;
     get rates(): RateTable;
     get router(): ModelRouter;
@@ -72,6 +74,11 @@ export declare class AgentIntelligence {
     /** Attach or detach the host model service without rebuilding the engine. */
     useLlm(source: CapabilitySource | undefined): void;
     useAgents(source: AgentLookup | undefined): void;
+    attachConfigStore(store: ConfigStore | undefined): void;
+    /** Persist the editable subset of a runtime configuration patch. */
+    persistConfig(patch: Record<string, unknown>): Promise<boolean>;
+    /** Apply a stored patch found at boot; an invalid one is reported and skipped. */
+    loadPersistedConfig(): Promise<boolean>;
     /** Supply or replace the hooks the execution engine calls (model calls, tools). */
     useHost(host: ExecutionHost): void;
     /** Run one plan: route operations, verify what code can verify, recover, report. */

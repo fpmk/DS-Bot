@@ -483,5 +483,10 @@ one workload with declared model cards (latency, price, quality), reporting succ
 latency, cost and cost per successful workflow, plus `bench/run.mjs` which shows the routed strategy
 keeping the reasoning-only success rate at roughly half its cost and latency on the sample workload.
 
+Phase 7 persistence landed: `aie_config persist: true` stores the editable configuration subset in
+`<DSH_HOME>/aie/config.json`, and the engine applies it at boot; an invalid stored patch is reported
+and ignored instead of breaking activation. A GUI settings page is still absent — the tool is the
+current surface.
+
 Not done yet: the live vision model call and its tool, the autonomous test planner that writes
-checks, a persisted settings surface, and the live agent-loop ordering test.
+checks, a GUI settings page, and the live agent-loop ordering test.

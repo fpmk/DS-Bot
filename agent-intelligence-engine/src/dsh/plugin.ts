@@ -7,6 +7,8 @@ import { registerDsBotPlugin } from '../ds-bot/adapter.ts'
 import { registerBrowserProvider } from '../ds-bot/browser.ts'
 import { installAutoRouter } from './auto-router.ts'
 import { createModelCall } from './model-call.ts'
+import { ConfigStore, configPathFor } from '../config/index.ts'
+import { createFileConfigIo, dshHome } from './config-file.ts'
 import type { DshContext, ToolsService } from './context.ts'
 import { createTools } from './tools.ts'
 
@@ -35,6 +37,15 @@ export function apply(ctx: DshContext, rawConfig: unknown = {}): void {
   const logger = new Logger(config.logLevel, logSink(ctx))
   const engine = new AgentIntelligence({ config, logger })
   ctx.provide?.(SERVICE_NAME, engine)
+
+  const settingsPath = configPathFor(dshHome())
+  if (settingsPath !== undefined) {
+    const store = new ConfigStore(createFileConfigIo(settingsPath))
+    engine.attachConfigStore(store)
+    void engine.loadPersistedConfig().then(loaded => {
+      if (loaded) logger.info('aie: applied the stored configuration from %s', settingsPath)
+    }).catch(error => logger.warn('aie: reading the stored configuration failed:', describeError(error)))
+  }
 
   const tools = ctx.get('tools') as ToolsService | undefined
   if (tools === undefined) throw new AieError('NO_TOOLS', 'the tools service is required and was not available')

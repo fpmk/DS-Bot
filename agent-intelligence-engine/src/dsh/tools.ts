@@ -122,6 +122,7 @@ export function createTools(engine: AgentIntelligence): ToolDefinition[] {
           limits: { type: 'object', description: 'maxConcurrentTasks, maxCostUsdPerTask, maxLlmCallsPerTask.' },
           pricing: { type: 'array', description: 'Price cards: provider, model, inputPerMillion, outputPerMillion.' },
           readOnly: { type: 'boolean', description: 'Only return the effective configuration.' },
+          persist: { type: 'boolean', description: 'Store the change for later boots (DSH home).' },
         },
         additionalProperties: false,
       },
@@ -143,7 +144,9 @@ export function createTools(engine: AgentIntelligence): ToolDefinition[] {
         }
         if (Object.keys(patch).length === 0) return json(effective(engine.config))
         try {
-          return json({ ...effective(engine.reconfigure(patch)), updated: true })
+          const next = engine.reconfigure(patch)
+          const persisted = args.persist === true ? await engine.persistConfig(patch) : false
+          return json({ ...effective(next), updated: true, persisted })
         } catch (error) {
           return json({ updated: false, error: error instanceof Error ? error.message : String(error) })
         }

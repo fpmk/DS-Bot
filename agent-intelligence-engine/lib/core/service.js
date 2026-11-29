@@ -42,6 +42,7 @@ export class AgentIntelligence {
     agents;
     derived = {};
     host = {};
+    configStore;
     get config() {
         return this.current;
     }
@@ -119,6 +120,40 @@ export class AgentIntelligence {
         catch (error) {
             this.health.noteError(error);
             this.logger.warn('aie: attaching the agents service failed:', describeError(error));
+        }
+    }
+    attachConfigStore(store) {
+        this.configStore = store;
+    }
+    /** Persist the editable subset of a runtime configuration patch. */
+    async persistConfig(patch) {
+        if (this.configStore === undefined)
+            return false;
+        try {
+            await this.configStore.save(patch);
+            return true;
+        }
+        catch (error) {
+            this.health.noteError(error);
+            this.logger.warn('aie: persisting the configuration failed:', describeError(error));
+            return false;
+        }
+    }
+    /** Apply a stored patch found at boot; an invalid one is reported and skipped. */
+    async loadPersistedConfig() {
+        if (this.configStore === undefined)
+            return false;
+        const patch = await this.configStore.load();
+        if (patch === undefined)
+            return false;
+        try {
+            this.reconfigure(patch);
+            return true;
+        }
+        catch (error) {
+            this.health.noteError(error);
+            this.logger.warn('aie: the stored configuration is invalid and was ignored:', describeError(error));
+            return false;
         }
     }
     /** Supply or replace the hooks the execution engine calls (model calls, tools). */

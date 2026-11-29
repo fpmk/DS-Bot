@@ -13,6 +13,7 @@ import { classify as classifyOperation } from './router/classifier.ts'
 import { ModelRouter } from './router/router.ts'
 import type { RouteOptions } from './router/router.ts'
 import { ExecutionEngine } from './execution/index.ts'
+import type { ConfigStore } from '../config/index.ts'
 import type { ExecutionHost, ExecutionOptions, ExecutionReport } from './execution/index.ts'
 import type {
   AttemptRecord,
@@ -101,6 +102,7 @@ export class AgentIntelligence {
   private agents: AgentLookup | undefined
   private derived: DerivedRoutes = {}
   private host: ExecutionHost = {}
+  private configStore: ConfigStore | undefined
 
   get config(): AieConfig {
     return this.current
@@ -184,6 +186,38 @@ export class AgentIntelligence {
     } catch (error) {
       this.health.noteError(error)
       this.logger.warn('aie: attaching the agents service failed:', describeError(error))
+    }
+  }
+
+  attachConfigStore(store: ConfigStore | undefined): void {
+    this.configStore = store
+  }
+
+  /** Persist the editable subset of a runtime configuration patch. */
+  async persistConfig(patch: Record<string, unknown>): Promise<boolean> {
+    if (this.configStore === undefined) return false
+    try {
+      await this.configStore.save(patch)
+      return true
+    } catch (error) {
+      this.health.noteError(error)
+      this.logger.warn('aie: persisting the configuration failed:', describeError(error))
+      return false
+    }
+  }
+
+  /** Apply a stored patch found at boot; an invalid one is reported and skipped. */
+  async loadPersistedConfig(): Promise<boolean> {
+    if (this.configStore === undefined) return false
+    const patch = await this.configStore.load()
+    if (patch === undefined) return false
+    try {
+      this.reconfigure(patch)
+      return true
+    } catch (error) {
+      this.health.noteError(error)
+      this.logger.warn('aie: the stored configuration is invalid and was ignored:', describeError(error))
+      return false
     }
   }
 

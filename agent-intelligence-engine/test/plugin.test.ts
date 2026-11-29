@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { apply, AgentIntelligence, registerDsBotPlugin } from '../lib/index.js'
+import { apply, AgentIntelligence, ConfigStore, registerDsBotPlugin } from '../lib/index.js'
 
 interface Harness {
   ctx: Record<string, unknown>
@@ -110,6 +110,25 @@ test('aie_config changes the mode at runtime and rejects a bad patch', async () 
   assert.equal(rejected.updated, false)
   assert.match(rejected.error, /config\.mode/)
   assert.equal(engine.mode, 'assisted')
+})
+
+test('aie_config can persist the change for later boots', async () => {
+  const h = harness()
+  apply(h.ctx, {})
+  const engine = h.services.get('agentIntelligence') as AgentIntelligence
+  let stored: string | undefined
+  engine.attachConfigStore(new ConfigStore({
+    read: async () => stored,
+    write: async (text: string) => { stored = text },
+  }))
+  const configTool = h.tools.find(tool => tool.name === 'aie_config')!
+  const result = JSON.parse(String(await configTool.execute({ mode: 'managed', persist: true }, {})))
+  assert.equal(result.persisted, true)
+  assert.match(stored ?? '', /"managed"/)
+  const withoutStore = harness()
+  apply(withoutStore.ctx, {})
+  const notPersisted = JSON.parse(String(await withoutStore.tools.find(tool => tool.name === 'aie_config')!.execute({ mode: 'assisted', persist: true }, {})))
+  assert.equal(notPersisted.persisted, false)
 })
 
 test('a throwing host service cannot break an injector', () => {
