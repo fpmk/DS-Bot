@@ -504,5 +504,16 @@ driver through `dsh-agent-loop-testkit`, installs the auto router on a real Cord
 input through the driver's own claim operation and asserts that `agent.model.current()` is the
 routed `fast-co/fast-1` the moment the claim returns. It skips when no DSH harness is installed.
 
-Not done yet: the live attachment-based vision call and a GUI settings page (the `aie_config`
-tool with persistence is the current surface).
+The attachment-based vision call is wired: a screenshot is admitted to DSH's attachment store and
+one routed model call carries it as an image block, so hybrid clicking is live when a vision route
+exists; a host without the attachment service keeps vision off rather than half-working.
+
+Final end-to-end check in a throwaway DSH profile with DS Bot installed: the engine mounted, health
+reported `llm`, `agents` and `dsBot` attached, all five tools (`aie_status`, `aie_route`,
+`aie_execute`, `aie_config`, `aie_metrics`) resolved through the real tool registry, and the
+`aie:browser` provider registered in the browser slot beside the builtins while `builtin:readonly`
+stayed active — the opt-in default held.
+
+Known follow-up, outside the phase plan: a GUI settings page. The `aie_config` tool with persistence
+is the current configuration surface; a page needs a DSH client half and a persisted settings
+namespace.

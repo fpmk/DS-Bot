@@ -4,6 +4,7 @@ import { Logger } from "../core/logger.js";
 import { AgentIntelligence } from "../core/service.js";
 import { registerDsBotPlugin } from "../ds-bot/adapter.js";
 import { registerBrowserProvider } from "../ds-bot/browser.js";
+import { createAttachmentVision } from "./vision-call.js";
 import { installAutoRouter } from "./auto-router.js";
 import { createModelCall } from "./model-call.js";
 import { ConfigStore, configPathFor } from "../config/index.js";
@@ -98,7 +99,8 @@ export function apply(ctx, rawConfig = {}) {
     // DS Bot may mount before or after this row; inject waits for the service either way.
     ctx.inject(['dsBotBrowser'], child => {
         try {
-            const dispose = registerBrowserProvider(child);
+            const vision = createAttachmentVision({ llm: child.get('llm'), attachments: child.get('attachments'), engine });
+            const dispose = registerBrowserProvider(child, vision === undefined ? {} : { vision });
             logger.info(dispose === undefined ? 'aie: browser slot unavailable; no browser provider registered' : 'aie: browser provider registered');
             child.effect(() => () => {
                 dispose?.();

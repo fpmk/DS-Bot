@@ -5,6 +5,7 @@ import type { LogSink } from '../core/logger.ts'
 import { AgentIntelligence } from '../core/service.ts'
 import { registerDsBotPlugin } from '../ds-bot/adapter.ts'
 import { registerBrowserProvider } from '../ds-bot/browser.ts'
+import { createAttachmentVision } from './vision-call.ts'
 import { installAutoRouter } from './auto-router.ts'
 import { createModelCall } from './model-call.ts'
 import { ConfigStore, configPathFor } from '../config/index.ts'
@@ -102,7 +103,8 @@ export function apply(ctx: DshContext, rawConfig: unknown = {}): void {
   // DS Bot may mount before or after this row; inject waits for the service either way.
   ctx.inject(['dsBotBrowser'], child => {
     try {
-      const dispose = registerBrowserProvider(child)
+      const vision = createAttachmentVision({ llm: child.get('llm'), attachments: child.get('attachments'), engine })
+      const dispose = registerBrowserProvider(child, vision === undefined ? {} : { vision })
       logger.info(dispose === undefined ? 'aie: browser slot unavailable; no browser provider registered' : 'aie: browser provider registered')
       child.effect(() => () => {
         dispose?.()
