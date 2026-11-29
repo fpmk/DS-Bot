@@ -298,9 +298,9 @@ function drawAccent(ctx, accent, ink, [ox, oy]) {
     const k = Math.min(1, t / 1.1)
     for (let index = 0; index < 5; index += 1) {
       const angle = -Math.PI / 2 + (index - 2) * 0.62
-      const reach = 38 + 18 * easeOut(k)
+      const reach = 39 + 19 * easeOut(k)
       const x = 50 + Math.cos(angle) * reach
-      const y = 48 + Math.sin(angle) * reach * 0.8
+      const y = 48 + Math.sin(angle) * reach * 0.85
       const r = (index % 2 ? 4.2 : 5.6) * Math.sin(Math.min(1, k * 1.3) * Math.PI)
       if (r <= 0) continue
       ctx.globalAlpha = 0.9

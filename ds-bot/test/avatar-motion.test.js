@@ -641,8 +641,12 @@ function captureAccent(shapes) {
   let tx = 0, ty = 0
   const stack = []
   let lineWidth = 1
+  let current = []
   const points = []
   const arcs = []
+  const flush = (pad) => {
+    for (const [x, y] of current) points.push([x, y, pad])
+  }
   const ctx = {
     fillStyle: '', strokeStyle: '', globalAlpha: 1, globalCompositeOperation: 'source-over',
     lineCap: 'butt', lineJoin: 'miter',
@@ -651,10 +655,13 @@ function captureAccent(shapes) {
     restore() { [tx, ty, lineWidth] = stack.pop() ?? [0, 0, 1] },
     translate(x, y) { tx += x; ty += y },
     rotate() {}, scale() {},
-    beginPath() {}, closePath() {}, fill() {}, stroke() {}, fillRect() {}, bezierCurveTo() {},
-    moveTo(x, y) { points.push([x + tx, y + ty, lineWidth / 2]) },
-    lineTo(x, y) { points.push([x + tx, y + ty, lineWidth / 2]) },
-    quadraticCurveTo(_cx, _cy, x, y) { points.push([x + tx, y + ty, 0]) },
+    beginPath() { current = [] }, closePath() {},
+    fill() { flush(0) },
+    stroke() { flush(lineWidth / 2) },
+    fillRect() {}, bezierCurveTo() {},
+    moveTo(x, y) { current.push([x + tx, y + ty]) },
+    lineTo(x, y) { current.push([x + tx, y + ty]) },
+    quadraticCurveTo(_cx, _cy, x, y) { current.push([x + tx, y + ty]) },
     arc(x, y, r) { arcs.push([x + tx, y + ty, r]) },
   }
   drawShapes(ctx, empty, '#4d6bfe')
@@ -679,14 +686,21 @@ const bodyDist = (loops, px, py) => {
 }
 
 // Sidebar main-Bot tile (.bt-tile: width 95px, padding-top 6px, radius 16px) in the
-// 60px hero mark's 0..100 coordinate space: top y = -10, right x = 129.17, corner R = 26.67.
+// 60px hero mark's 0..100 coordinate space: x in [-29.17, 129.17], top y = -10, corner R = 26.67.
 const tileClearance = (x, y, r) => {
+  const halfExtra = 17.5 / 0.6
+  const leftEdge = -halfExtra
+  const rightEdge = 100 + halfExtra
+  const rad = 16 / 0.6
   const top = (y - r) - (-10)
-  const right = (100 + 17.5 / 0.6) - (x + r)
-  const cx = (100 + 17.5 / 0.6) - (16 / 0.6)
-  const cy = -10 + (16 / 0.6)
-  const corner = x > cx && y < cy ? (16 / 0.6) - (Math.hypot(x - cx, y - cy) + r) : Infinity
-  return Math.min(top, right, corner)
+  const left = (x - r) - leftEdge
+  const right = rightEdge - (x + r)
+  const cy = -10 + rad
+  const leftCx = leftEdge + rad
+  const rightCx = rightEdge - rad
+  const tl = x < leftCx && y < cy ? rad - (Math.hypot(x - leftCx, y - cy) + r) : Infinity
+  const tr = x > rightCx && y < cy ? rad - (Math.hypot(x - rightCx, y - cy) + r) : Infinity
+  return Math.min(top, left, right, tl, tr)
 }
 
 test('hero flourishes (thinking dots, sleeping z, done sparkle) stay inside the sidebar tile and clear every picker shape', () => {
@@ -725,18 +739,35 @@ test('hero flourishes (thinking dots, sleeping z, done sparkle) stay inside the 
     }
   }
   assert.ok(seenZ > 0, 'rendered sleeping z')
-  // Done sparkle (including the highest celebrate hop): stays inside the tile.
-  const celebrator = new Avatar({ seed: 7, size: 60, live: true, state: 'idle' })
-  celebrator.play('celebrate')
-  let seenSparkle = 0
-  for (let step = 0; step < 80; step += 1) {
-    celebrator.tick(1 / 40)
-    const { points } = captureAccent(shapesOf(whale, celebrator.frame))
-    if (points.length === 0) continue
-    seenSparkle += 1
-    for (const [x, y, pad] of points) {
-      assert.ok(tileClearance(x, y, pad) >= 0, `celebrate sparkle stays inside sidebar tile (clearance ${tileClearance(x, y, pad).toFixed(2)})`)
+  // Done sparkle: stays inside the tile across celebrate / hopHappy / nodHappy, and the
+  // top star stays outside the silhouette on tall picker shapes at peak radius (nodHappy).
+  for (const clip of ['celebrate', 'hopHappy', 'nodHappy']) {
+    const actor = new Avatar({ seed: 7, size: 60, live: true, state: 'idle' })
+    actor.play(clip)
+    let seenSparkle = 0
+    for (let step = 0; step < 80; step += 1) {
+      actor.tick(1 / 40)
+      const { points } = captureAccent(shapesOf(whale, actor.frame))
+      if (points.length === 0) continue
+      seenSparkle += 1
+      for (const [x, y, pad] of points) {
+        assert.ok(tileClearance(x, y, pad) >= 0, `${clip} sparkle stays inside sidebar tile (clearance ${tileClearance(x, y, pad).toFixed(2)})`)
+      }
     }
+    assert.ok(seenSparkle > 0, `rendered ${clip} sparkle`)
   }
-  assert.ok(seenSparkle > 0, 'rendered celebrate sparkle')
+  for (const id of PICKER_SHAPES) {
+    const rig = rigFor(id, SHAPES[id])
+    const actor = new Avatar({ seed: 7, size: 60, live: true, state: 'idle' })
+    actor.play('nodHappy')
+    for (let step = 0; step < 17; step += 1) actor.tick(1 / 40)
+    const shapes = shapesOf(rig, actor.frame)
+    const { points } = captureAccent(shapes)
+    assert.ok(points.length >= 15, `${id}: nodHappy renders 5 sparkle stars at peak`)
+    // Star index 2 (top star) is the 3rd star, 5 points per star (moveTo + 4 quadraticCurveTo).
+    const topStar = points.slice(10, 15)
+    const cx = (topStar[1][0] + topStar[3][0]) / 2
+    const cy = (topStar[0][1] + topStar[2][1]) / 2
+    assert.ok(bodyDist(shapes.body, cx, cy) > 0, `${id}: nodHappy top sparkle center stays outside silhouette`)
+  }
 })
