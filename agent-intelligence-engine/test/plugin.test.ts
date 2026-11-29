@@ -12,6 +12,9 @@ interface Harness {
 }
 
 function harness(withTools = true): Harness {
+  // The plugin may persist configuration under DSH_HOME; a test must never write the
+  // developer's own DSH home.
+  delete process.env.DSH_HOME
   const services = new Map<string, unknown>()
   const tools: Harness['tools'] = []
   const removed: string[] = []
