@@ -43,9 +43,20 @@ function usageOf(value) {
  * coming turn, on outcome it records what actually ran. Passive mode makes it a no-op,
  * so installing the engine never changes a turn unless the operator opted in.
  */
-export function installAutoRouter({ ctx, engine, logger }) {
+export function installAutoRouter({ ctx, engine, logger, tools }) {
     const states = new Map();
     const enabled = () => engine.mode !== 'passive' && engine.config.routing.autoRoute;
+    const sessionEnabled = (sessionId) => {
+        if (tools?.get === undefined)
+            return true;
+        try {
+            return tools.get('aie_status', sessionId) !== undefined;
+        }
+        catch {
+            // A failed visibility check must not silently reroute a Bot that switched the row off.
+            return false;
+        }
+    };
     const stateOf = (id) => {
         const known = states.get(id);
         if (known !== undefined)
@@ -75,6 +86,8 @@ export function installAutoRouter({ ctx, engine, logger }) {
             const agent = input.agent;
             const sessionId = sessionIdOf(agent);
             if (sessionId === undefined)
+                return;
+            if (!sessionEnabled(sessionId))
                 return;
             const state = stateOf(sessionId);
             const text = textOf(input.message);

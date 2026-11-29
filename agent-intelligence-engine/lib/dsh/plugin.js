@@ -57,7 +57,8 @@ export function apply(ctx, rawConfig = {}) {
     }, 'aie:tools');
     // Every attachment is guarded: an exception inside an inject callback would otherwise
     // fail the host's boot, which is exactly what the engine promises never to do.
-    ctx.effect(() => installAutoRouter({ ctx, engine, logger }), 'aie:auto-router');
+    const toolsForRouting = tools;
+    ctx.effect(() => installAutoRouter({ ctx, engine, logger, tools: toolsForRouting }), 'aie:auto-router');
     ctx.inject(['llm'], child => {
         try {
             engine.useLlm(child.get('llm'));

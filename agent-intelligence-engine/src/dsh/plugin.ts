@@ -61,7 +61,8 @@ export function apply(ctx: DshContext, rawConfig: unknown = {}): void {
 
   // Every attachment is guarded: an exception inside an inject callback would otherwise
   // fail the host's boot, which is exactly what the engine promises never to do.
-  ctx.effect(() => installAutoRouter({ ctx, engine, logger }), 'aie:auto-router')
+  const toolsForRouting = tools as unknown as { get?: (name: string, scope?: string) => unknown }
+  ctx.effect(() => installAutoRouter({ ctx, engine, logger, tools: toolsForRouting }), 'aie:auto-router')
 
   ctx.inject(['llm'], child => {
     try {

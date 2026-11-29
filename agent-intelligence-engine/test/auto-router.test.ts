@@ -15,7 +15,12 @@ const llm = {
   listModels: (provider: string) => MODELS.filter(model => model.provider === provider),
 }
 
-function harness(options: { mode?: 'passive' | 'assisted'; autoRoute?: boolean; models?: Record<string, string> } = {}) {
+function harness(options: {
+  mode?: 'passive' | 'assisted'
+  autoRoute?: boolean
+  models?: Record<string, string>
+  tools?: { get?: (name: string, scope?: string) => unknown }
+} = {}) {
   const handlers = new Map<string, Array<(...args: unknown[]) => void>>()
   const ctx = {
     on: (name: string, handler: (...args: unknown[]) => void) => {
@@ -34,7 +39,7 @@ function harness(options: { mode?: 'passive' | 'assisted'; autoRoute?: boolean; 
     }),
     llm,
   })
-  const dispose = installAutoRouter({ ctx: ctx as never, engine, logger: SILENT_LOGGER })
+  const dispose = installAutoRouter({ ctx: ctx as never, engine, logger: SILENT_LOGGER, ...(options.tools === undefined ? {} : { tools: options.tools }) })
   const fire = (name: string, ...args: unknown[]) => {
     for (const handler of handlers.get(name) ?? []) handler(...args)
   }
@@ -106,6 +111,20 @@ test('disposing removes both listeners', () => {
   h.dispose()
   h.claimed('hello')
   assert.equal(h.selections.length, 0)
+})
+
+test('a session that cannot see the tools is not routed', () => {
+  const h = harness({ tools: { get: () => undefined } })
+  h.claimed('hello')
+  assert.equal(h.selections.length, 0)
+})
+
+test('a visible tool surface enables routing for that session', () => {
+  const seen: Array<string | undefined> = []
+  const h = harness({ tools: { get: (name, scope) => { seen.push(scope); return name === 'aie_status' ? { name } : undefined } } })
+  h.claimed('hello')
+  assert.deepEqual(seen, ['session-1'])
+  assert.equal(h.selections.length, 1)
 })
 
 test('derived routes come from the host catalog when the config names none', async () => {

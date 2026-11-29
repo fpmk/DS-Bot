@@ -31,6 +31,9 @@ export interface AutoRouterOptions {
   ctx: DshContext
   engine: AgentIntelligence
   logger: Logger
+  /** When present, a session that cannot see `aie_status` (the row is off for that Bot)
+   * is left alone, so the per-Bot switch also switches routing off. */
+  tools?: { get?: (name: string, scope?: string) => unknown }
 }
 
 const CLASSIFY_CHARS = 2_000
@@ -79,9 +82,19 @@ function usageOf(value: unknown): Usage | undefined {
  * coming turn, on outcome it records what actually ran. Passive mode makes it a no-op,
  * so installing the engine never changes a turn unless the operator opted in.
  */
-export function installAutoRouter({ ctx, engine, logger }: AutoRouterOptions): () => void {
+export function installAutoRouter({ ctx, engine, logger, tools }: AutoRouterOptions): () => void {
   const states = new Map<string, SessionState>()
   const enabled = (): boolean => engine.mode !== 'passive' && engine.config.routing.autoRoute
+
+  const sessionEnabled = (sessionId: string): boolean => {
+    if (tools?.get === undefined) return true
+    try {
+      return tools.get('aie_status', sessionId) !== undefined
+    } catch {
+      // A failed visibility check must not silently reroute a Bot that switched the row off.
+      return false
+    }
+  }
 
   const stateOf = (id: string): SessionState => {
     const known = states.get(id)
@@ -111,6 +124,7 @@ export function installAutoRouter({ ctx, engine, logger }: AutoRouterOptions): (
       const agent = input.agent
       const sessionId = sessionIdOf(agent)
       if (sessionId === undefined) return
+      if (!sessionEnabled(sessionId)) return
       const state = stateOf(sessionId)
       const text = textOf(input.message)
       // A failed turn escalates the next one to the strongest class before the step is prepared.
