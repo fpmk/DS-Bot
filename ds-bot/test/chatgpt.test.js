@@ -473,7 +473,11 @@ test('first ChatGPT sign-in falls back for omitted reasoning levels with or with
 
 test('full llm/stream middleware chain skips pre-chatgpt hooks on cache affinity rewrite, redacts secrets once, and journals real child session', async t => {
   const home = mkdtempSync(join(tmpdir(), 'ds-bot-affinity-chain-'))
-  t.after(() => rmSync(home, { recursive: true, force: true, maxRetries: 5 }))
+  let ctx
+  t.after(async () => {
+    await ctx?.dispose()
+    rmSync(home, { recursive: true, force: true, maxRetries: 5 })
+  })
   writeFileSync(join(home, 'state.json'), JSON.stringify({
     version: 1,
     mainBotIds: ['b1'],
@@ -500,10 +504,9 @@ test('full llm/stream middleware chain skips pre-chatgpt hooks on cache affinity
       return run(0)
     },
   }
-  const ctx = fakeContext({ services: { llm: llmService } })
+  ctx = fakeContext({ services: { llm: llmService } })
   ctx.llm = { ...ctx.llm, stream: llmService.stream }
   const rt = createRuntime(ctx, { home, github: false, diagnosticsFile: false })
-  t.after(() => ctx.dispose())
   await rt.load()
   await rt.adoptLiveWork?.()
   rt.state.bots.b1.tasks = [{

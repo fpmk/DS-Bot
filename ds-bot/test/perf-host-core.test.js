@@ -1202,7 +1202,19 @@ test('handoffs.js startup pruning cannot remove a retried result using stale ref
     syncBuiltinESMExports()
   })
 
-  await Promise.all([settled.promise, pruned.promise])
+  // Keep the event loop referenced while handoffs.js's unref'd startup prune timer fires
+  // (Node 22's test timeout timer is unref'd, so awaiting unref-only work cancels the test).
+  let guard
+  try {
+    await Promise.race([
+      Promise.all([settled.promise, pruned.promise]),
+      new Promise((_, reject) => {
+        guard = setTimeout(() => reject(new Error('startup prune did not finish in time')), 5_000)
+      }),
+    ])
+  } finally {
+    clearTimeout(guard)
+  }
   assert.equal(rt.coordDb.getWork('w-retry').resultRef, 'w-retry.txt')
   for (const fn of adoptListeners) fn()
   assert.ok(rt.answerText('parent-retry', '', 'Chief').includes(result), 'the committed result remains readable from disk')
