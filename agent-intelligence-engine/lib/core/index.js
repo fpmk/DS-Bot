@@ -5,6 +5,7 @@ export * from "../vision/index.js";
 export * from "../testing/index.js";
 export * from "../orchestration/index.js";
 export * from "../monitoring/index.js";
+export * from "../bench/index.js";
 export * from "./execution/index.js";
 export { HealthTracker } from "./health.js";
 export { Logger, SILENT_LOGGER } from "./logger.js";

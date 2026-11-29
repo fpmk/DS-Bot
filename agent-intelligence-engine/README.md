@@ -140,6 +140,15 @@ engine.status()
 Inside DSH the same object is the `agentIntelligence` service, so other plugins can inject it
 instead of importing this package.
 
+## Benchmark
+
+```sh
+node bench/run.mjs
+```
+
+Compares fixed strategies with the routed one on one declared workload. It measures decisions, not
+providers: every latency, price and quality is a declared model card, so a run is deterministic.
+
 ## Development
 
 ```sh

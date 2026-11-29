@@ -478,5 +478,10 @@ and prices at runtime (validated as a whole, in-memory for the process); and the
 gained `aie_browser_test`, which runs a planned UI test in the current session with evidence and
 failure classification.
 
+Phase 8 core landed: a deterministic benchmark harness that compares fixed and routed strategies on
+one workload with declared model cards (latency, price, quality), reporting success rate, calls,
+latency, cost and cost per successful workflow, plus `bench/run.mjs` which shows the routed strategy
+keeping the reasoning-only success rate at roughly half its cost and latency on the sample workload.
+
 Not done yet: the live vision model call and its tool, the autonomous test planner that writes
-checks, a persisted settings surface, benchmark harness, and the live agent-loop ordering test.
+checks, a persisted settings surface, and the live agent-loop ordering test.
