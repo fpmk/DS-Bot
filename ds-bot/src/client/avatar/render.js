@@ -265,8 +265,9 @@ function drawAccent(ctx, accent, ink, [ox, oy]) {
   ctx.fillStyle = ink
   ctx.strokeStyle = ink
   if (kind === 'dots') {
-    // A thought, one dot after another.
-    const dots = [[82, 10, 3.4], [93, 0, 4.4], [106, -12, 5.6]]
+    // A thought, one dot after another — kept near the mark's top edge so
+    // framed cards (like the sidebar main-Bot tile) never overflow it.
+    const dots = [[90, 19, 2.7], [98, 13, 3.5], [107, 6, 4.4]]
     dots.forEach(([x, y, r], index) => {
       const phase = ((t - index * 0.24) % 1.5 + 1.5) % 1.5
       const k = phase < 0.9 ? wave(phase / 0.9) : 0
@@ -281,9 +282,9 @@ function drawAccent(ctx, accent, ink, [ox, oy]) {
     ctx.lineJoin = 'round'
     for (let index = 0; index < 2; index += 1) {
       const phase = ((t / 2.6 - index * 0.5) % 1 + 1) % 1
-      const size = 7 + phase * 5
-      const x = 80 + phase * 14
-      const y = 16 - phase * 26
+      const size = 6.5 + phase * 4.5
+      const x = 86 + phase * 10
+      const y = 19 - phase * 18
       ctx.globalAlpha = Math.min(1, t) * Math.sin(phase * Math.PI) * 0.8
       ctx.beginPath()
       ctx.moveTo(x, y)
@@ -297,9 +298,9 @@ function drawAccent(ctx, accent, ink, [ox, oy]) {
     const k = Math.min(1, t / 1.1)
     for (let index = 0; index < 5; index += 1) {
       const angle = -Math.PI / 2 + (index - 2) * 0.62
-      const reach = 40 + 24 * easeOut(k)
+      const reach = 39 + 19 * easeOut(k)
       const x = 50 + Math.cos(angle) * reach
-      const y = 48 + Math.sin(angle) * reach * 0.9
+      const y = 48 + Math.sin(angle) * reach * 0.85
       const r = (index % 2 ? 4.2 : 5.6) * Math.sin(Math.min(1, k * 1.3) * Math.PI)
       if (r <= 0) continue
       ctx.globalAlpha = 0.9

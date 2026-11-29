@@ -653,9 +653,10 @@ test('engine-settings-list exposes documentPath and engine-settings-open-file op
   // Platform-specific edit commands: macOS uses `open -t`, Windows uses `explorer.exe` with an encoded file URI,
   // and relative/flag-like paths are rejected across platforms.
   const { buildOpenOsCommand } = await import('../src/host/workspace-panel.js')
-  const macEdit = buildOpenOsCommand(patchFile, 'edit', false, 'darwin')
+  const macPatchFile = '/tmp/ds-bot-profile/cordis.patch.yml'
+  const macEdit = buildOpenOsCommand(macPatchFile, 'edit', false, 'darwin')
   assert.equal(macEdit.command, 'open')
-  assert.deepEqual(macEdit.args, ['-t', patchFile])
+  assert.deepEqual(macEdit.args, ['-t', macPatchFile])
 
   const winEdit = buildOpenOsCommand('C:\\Users\\a,b=1\\中文\\cordis.patch.yml', 'edit', false, 'win32')
   assert.equal(winEdit.command, 'explorer.exe')

@@ -792,6 +792,13 @@ test('codex app-server: thread per session, models from model/list', async (t) =
   assert.match(out.thinking, /▸/)
 })
 
+test('codex: a read-only refusal never picks a grant Codex lists before cancel (#2466)', async (t) => {
+  const adapter = makeAdapter({ preset: 'read-only' })
+  t.after(() => adapter.dispose())
+  const out = await collect(adapter.stream(options('s1', [user('m1', 'amend-ask')], { provider: 'local-codex-cli' })))
+  assert.match(out.text, /decision: "cancel"/)
+})
+
 test('codex gives only the authorized session its shell secret and drops it after revocation', async (t) => {
   const inherited = { DSH_SECRET_ENV_PROBE: process.env.DSH_SECRET_ENV_PROBE, DSH_CODEX_INTERNAL_PROBE: process.env.DSH_CODEX_INTERNAL_PROBE }
   t.after(() => {

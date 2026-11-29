@@ -845,6 +845,11 @@ export class LocalAgentAdapter extends LlmAdapter {
     if (options.purpose === 'aside') {
       throw new LlmError('aside requests must not run on a live local-agent session', 'INVALID_REQUEST')
     }
+    // Auto review asks the Session's route to judge an action its live CLI is
+    // waiting on; that request would queue behind the very turn it reviews.
+    if (options.purpose === 'auto-review') {
+      throw new LlmError('Auto review needs a model API; a local agent cannot review its own actions', 'INVALID_REQUEST')
+    }
     const sessionId = options.sessionId
     if (sessionId === undefined) throw new LlmError('a local agent request needs a session', 'INVALID_REQUEST')
     const preset = this.deps.presetFor(sessionId)
@@ -976,6 +981,7 @@ export class LocalAgentAdapter extends LlmAdapter {
         resumeOnly: switchOnResumeLost && priorCliId !== undefined && !isForkOpen,
         mode,
         preset,
+        requiredPreset: () => this.deps.requiredPresetFor?.(sessionId),
         review: this.deps.reviewFor?.(sessionId) === true,
         model: options.model,
         defaultEffort: live.defaultEffort,
@@ -1503,7 +1509,12 @@ export class LocalAgentAdapter extends LlmAdapter {
           live.pending.set(event.id, {
             name: APPROVE_TOOL,
             approvalEvidence: { kind: 'external-agent', cwd: event.cwd, action: call.args },
-            resolve: (result) => event.reply(pickAllowOption(event.options, result)),
+            // The Session may have turned read-only while this waited: a change it no longer allows is refused.
+            // A refusal is null when the CLI lists no reject option; only undefined defers to the answer.
+            resolve: (result) => {
+              const refusal = presetAnswer(this.deps.presetFor(live.sessionId) === 'read-only' ? 'read-only' : undefined, event)
+              event.reply(refusal !== undefined ? refusal : pickAllowOption(event.options, result))
+            },
           })
           for (const chunk of emitCalls([call])) yield chunk
           yield { type: 'finish', reason: { kind: 'tool-calls' } }
@@ -1650,6 +1661,7 @@ export class LocalAgentAdapter extends LlmAdapter {
       resumeOnly: priorCliId !== undefined,
       mode: cliMode(live.spec.kind, live.preset),
       preset: live.preset,
+      requiredPreset: () => this.deps.requiredPresetFor?.(sessionId),
       review: this.deps.reviewFor?.(sessionId) === true,
       model: live.model,
       defaultEffort: live.record === undefined || live.record.model === live.model ? live.defaultEffort : undefined,

@@ -634,3 +634,140 @@ test('a glance moves the eyes across the face at their own size, and they stay o
     assert.ok(moved > 3, `${id} eyes can look somewhere (${moved.toFixed(1)})`)
   }
 })
+
+// Records the accent shapes drawShapes paints (everything after the body/decals/eyes pass).
+function captureAccent(shapes) {
+  const empty = { ...shapes, body: [], paints: [], eyes: [] }
+  let tx = 0, ty = 0
+  const stack = []
+  let lineWidth = 1
+  let current = []
+  const points = []
+  const arcs = []
+  const flush = (pad) => {
+    for (const [x, y] of current) points.push([x, y, pad])
+  }
+  const ctx = {
+    fillStyle: '', strokeStyle: '', globalAlpha: 1, globalCompositeOperation: 'source-over',
+    lineCap: 'butt', lineJoin: 'miter',
+    get lineWidth() { return lineWidth }, set lineWidth(v) { lineWidth = v },
+    save() { stack.push([tx, ty, lineWidth]) },
+    restore() { [tx, ty, lineWidth] = stack.pop() ?? [0, 0, 1] },
+    translate(x, y) { tx += x; ty += y },
+    rotate() {}, scale() {},
+    beginPath() { current = [] }, closePath() {},
+    fill() { flush(0) },
+    stroke() { flush(lineWidth / 2) },
+    fillRect() {}, bezierCurveTo() {},
+    moveTo(x, y) { current.push([x + tx, y + ty]) },
+    lineTo(x, y) { current.push([x + tx, y + ty]) },
+    quadraticCurveTo(_cx, _cy, x, y) { current.push([x + tx, y + ty]) },
+    arc(x, y, r) { arcs.push([x + tx, y + ty, r]) },
+  }
+  drawShapes(ctx, empty, '#4d6bfe')
+  return { arcs, points }
+}
+
+const pointToSegDist = (px, py, ax, ay, bx, by) => {
+  const dx = bx - ax, dy = by - ay
+  const l2 = dx * dx + dy * dy
+  const t = l2 > 0 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / l2)) : 0
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy))
+}
+const bodyDist = (loops, px, py) => {
+  let best = Infinity
+  for (const pts of loops) {
+    const n = pts.length / 2
+    for (let i = 0, j = n - 1; i < n; j = i, i += 1) {
+      best = Math.min(best, pointToSegDist(px, py, pts[j * 2], pts[j * 2 + 1], pts[i * 2], pts[i * 2 + 1]))
+    }
+  }
+  return winding(loops, px, py) !== 0 ? -best : best
+}
+
+// Sidebar main-Bot tile (.bt-tile: width 95px, padding-top 6px, radius 16px) in the
+// 60px hero mark's 0..100 coordinate space: x in [-29.17, 129.17], top y = -10, corner R = 26.67.
+const tileClearance = (x, y, r) => {
+  const halfExtra = 17.5 / 0.6
+  const leftEdge = -halfExtra
+  const rightEdge = 100 + halfExtra
+  const rad = 16 / 0.6
+  const top = (y - r) - (-10)
+  const left = (x - r) - leftEdge
+  const right = rightEdge - (x + r)
+  const cy = -10 + rad
+  const leftCx = leftEdge + rad
+  const rightCx = rightEdge - rad
+  const tl = x < leftCx && y < cy ? rad - (Math.hypot(x - leftCx, y - cy) + r) : Infinity
+  const tr = x > rightCx && y < cy ? rad - (Math.hypot(x - rightCx, y - cy) + r) : Infinity
+  return Math.min(top, left, right, tl, tr)
+}
+
+test('hero flourishes (thinking dots, sleeping z, done sparkle) stay inside the sidebar tile and clear every picker shape', () => {
+  const whale = rigFor('whale', SHAPES.whale)
+  // Thinking dots: stay well inside the tile and near the mark's top edge, and clear every picker character.
+  for (const id of PICKER_SHAPES) {
+    const rig = rigFor(id, SHAPES[id])
+    const engine = new Avatar({ seed: 7, size: 60, state: 'thinking' })
+    let seen = 0
+    for (let step = 0; step < 90; step += 1) {
+      engine.tick(1 / 15)
+      const shapes = shapesOf(rig, engine.frame)
+      const { arcs } = captureAccent(shapes)
+      if (arcs.length === 0) continue
+      seen += 1
+      for (const [x, y, r] of arcs) {
+        assert.ok(y - r >= -1.5, `${id}: thinking dot top ${(y - r).toFixed(2)} stays near mark top`)
+        assert.ok(tileClearance(x, y, r) >= 6, `${id}: thinking dot stays well inside sidebar tile (clearance ${tileClearance(x, y, r).toFixed(2)})`)
+        const gap = bodyDist(shapes.body, x, y) - r
+        assert.ok(gap > 0, `${id}: thinking dot clears the silhouette (gap ${gap.toFixed(2)})`)
+      }
+    }
+    assert.ok(seen > 0, `${id}: rendered thinking dots`)
+  }
+  // Sleeping z: stays inside the tile across its full drift cycle.
+  const sleeper = new Avatar({ seed: 7, size: 60, live: true, tier: 'lively', state: 'sleeping' })
+  let seenZ = 0
+  for (let step = 0; step < 120; step += 1) {
+    sleeper.tick(1 / 20)
+    const { points } = captureAccent(shapesOf(whale, sleeper.frame))
+    if (points.length === 0) continue
+    seenZ += 1
+    for (const [x, y, pad] of points) {
+      assert.ok(y - pad >= -2, `sleeping z top ${(y - pad).toFixed(2)} stays near mark top`)
+      assert.ok(tileClearance(x, y, pad) >= 6, `sleeping z stays well inside sidebar tile (clearance ${tileClearance(x, y, pad).toFixed(2)})`)
+    }
+  }
+  assert.ok(seenZ > 0, 'rendered sleeping z')
+  // Done sparkle: stays inside the tile across celebrate / hopHappy / nodHappy, and the
+  // top star stays outside the silhouette on tall picker shapes at peak radius (nodHappy).
+  for (const clip of ['celebrate', 'hopHappy', 'nodHappy']) {
+    const actor = new Avatar({ seed: 7, size: 60, live: true, state: 'idle' })
+    actor.play(clip)
+    let seenSparkle = 0
+    for (let step = 0; step < 80; step += 1) {
+      actor.tick(1 / 40)
+      const { points } = captureAccent(shapesOf(whale, actor.frame))
+      if (points.length === 0) continue
+      seenSparkle += 1
+      for (const [x, y, pad] of points) {
+        assert.ok(tileClearance(x, y, pad) >= 0, `${clip} sparkle stays inside sidebar tile (clearance ${tileClearance(x, y, pad).toFixed(2)})`)
+      }
+    }
+    assert.ok(seenSparkle > 0, `rendered ${clip} sparkle`)
+  }
+  for (const id of PICKER_SHAPES) {
+    const rig = rigFor(id, SHAPES[id])
+    const actor = new Avatar({ seed: 7, size: 60, live: true, state: 'idle' })
+    actor.play('nodHappy')
+    for (let step = 0; step < 17; step += 1) actor.tick(1 / 40)
+    const shapes = shapesOf(rig, actor.frame)
+    const { points } = captureAccent(shapes)
+    assert.ok(points.length >= 15, `${id}: nodHappy renders 5 sparkle stars at peak`)
+    // Star index 2 (top star) is the 3rd star, 5 points per star (moveTo + 4 quadraticCurveTo).
+    const topStar = points.slice(10, 15)
+    const cx = (topStar[1][0] + topStar[3][0]) / 2
+    const cy = (topStar[0][1] + topStar[2][1]) / 2
+    assert.ok(bodyDist(shapes.body, cx, cy) > 0, `${id}: nodHappy top sparkle center stays outside silhouette`)
+  }
+})
