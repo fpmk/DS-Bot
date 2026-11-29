@@ -1425,10 +1425,11 @@ test('corrupt recovery refuses to delete or replace DB when backup fails and pre
     ], 'original SQLite DB must still open and return original committed rows')
   }
 
-  // 1b. Backup failure on the `-wal` sidecar target (pre-close failure): must throw
-  //     `coordination/corrupt_backup_failed`, create NO partial main backup, and keep original rows readable.
-  {
-    const dir = tempDir('dsb-coord-backup-fail-wal-')
+  // 1b. Backup failure on the `-wal` sidecar target (pre-close failure) in both default
+  //     and Windows-style DELETE journal modes: must throw `coordination/corrupt_backup_failed`,
+  //     create NO partial main backup, and keep original rows readable without checkpoint-deleting `-wal`.
+  for (const journalMode of [undefined, 'DELETE']) {
+    const dir = tempDir(`dsb-coord-backup-fail-wal-${journalMode ?? 'default'}-`)
     const dbPath = join(dir, 'coordination.sqlite')
     createPartiallyCorruptSqlite(dbPath, { withUncheckpointedWal: true })
     const blockingWalDir = `${dbPath}.${expectedTag}-wal`
@@ -1438,6 +1439,7 @@ test('corrupt recovery refuses to delete or replace DB when backup fails and pre
     assert.throws(
       () => openCoordinationDb({
         path: dbPath,
+        journalMode,
         now: fixedNow,
         idGenerator: () => 'failback-uuid',
       }),
@@ -1450,6 +1452,24 @@ test('corrupt recovery refuses to delete or replace DB when backup fails and pre
       { workId: 'w1', title: 'Committed main row' },
       { workId: 'w2', title: 'Committed WAL-only row' },
     ], 'original SQLite DB rows must stay readable after -wal backup failure')
+  }
+
+  // 1b-healthy. A healthy WAL-mode DB opened with journalMode='DELETE' still transitions
+  //             cleanly to DELETE after schema initialization succeeds.
+  {
+    const dir = tempDir('dsb-coord-wal-to-delete-')
+    const dbPath = join(dir, 'coordination.sqlite')
+    const seed = new DatabaseSync(dbPath)
+    seed.exec('PRAGMA journal_mode = WAL; CREATE TABLE dummy (id INTEGER PRIMARY KEY); INSERT INTO dummy VALUES (1);')
+    seed.close()
+    const coord = openCoordinationDb({ path: dbPath, journalMode: 'DELETE' })
+    coord.close()
+    const raw = new DatabaseSync(dbPath, { readOnly: true })
+    try {
+      assert.equal(raw.prepare('PRAGMA journal_mode').get().journal_mode, 'delete')
+    } finally {
+      raw.close()
+    }
   }
 
   // 1c. Caller `install(rt)` propagates `coordination/corrupt_backup_failed` on `rt.coordDb`
