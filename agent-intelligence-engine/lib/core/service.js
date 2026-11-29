@@ -4,6 +4,7 @@ import { HealthTracker } from "./health.js";
 import { Logger } from "./logger.js";
 import { MetricsStore } from "./metrics.js";
 import { CapabilityIndex } from "./router/capabilities.js";
+import { deriveRoutes } from "./router/derive.js";
 import { estimateCost, RateTable } from "./router/cost.js";
 import { classify as classifyOperation } from "./router/classifier.js";
 import { ModelRouter } from "./router/router.js";
@@ -20,6 +21,7 @@ export class AgentIntelligence {
     health;
     logger;
     agents;
+    derived = {};
     constructor(options = {}) {
         this.config = resolveConfig(options.config);
         this.logger = options.logger ?? new Logger(this.config.logLevel);
@@ -31,10 +33,16 @@ export class AgentIntelligence {
             capabilities: this.capabilities,
             metrics: this.metrics,
             rates: this.rates,
+            derived: () => this.derived,
             ...(options.now === undefined ? {} : { now: options.now }),
         });
         this.health.noteCapabilities({ llm: options.llm !== undefined, pricingCards: this.rates.size });
         this.health.noteModels(this.capabilities.refresh());
+        this.derived = deriveRoutes(this.capabilities);
+        void this.capabilities.whenSettled().then(size => {
+            this.health.noteModels(size);
+            this.derived = deriveRoutes(this.capabilities);
+        }, () => { });
     }
     get mode() {
         return this.config.mode;
@@ -45,7 +53,10 @@ export class AgentIntelligence {
             const count = this.capabilities.setSource(source);
             this.health.noteCapabilities({ llm: source !== undefined });
             this.health.noteModels(count);
-            void this.capabilities.whenSettled().then(size => this.health.noteModels(size), () => { });
+            void this.capabilities.whenSettled().then(size => {
+                this.health.noteModels(size);
+                this.derived = deriveRoutes(this.capabilities);
+            }, () => { });
         }
         catch (error) {
             // A broken model service degrades discovery; it must not break the host.
@@ -67,7 +78,10 @@ export class AgentIntelligence {
     refreshCapabilities() {
         try {
             this.capabilities.refresh();
-            void this.capabilities.whenSettled().then(size => this.health.noteModels(size), () => { });
+            void this.capabilities.whenSettled().then(size => {
+                this.health.noteModels(size);
+                this.derived = deriveRoutes(this.capabilities);
+            }, () => { });
         }
         catch (error) {
             this.health.noteError(error);
@@ -162,6 +176,7 @@ export class AgentIntelligence {
             mode: this.mode,
             health: this.health.report(),
             models: { ...this.config.models },
+            derived: { ...this.derived },
             breakers: this.router.openBreakers(),
             metrics: this.metrics.summary(),
         };

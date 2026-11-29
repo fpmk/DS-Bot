@@ -8,6 +8,7 @@ export interface RouterDeps {
     capabilities: CapabilityIndex;
     metrics: MetricsStore;
     rates: RateTable;
+    derived?: () => Partial<Record<RouteClass, RouteTarget>>;
     now?: () => number;
 }
 export interface RouteOptions {

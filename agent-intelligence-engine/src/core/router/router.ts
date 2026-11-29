@@ -17,6 +17,7 @@ export interface RouterDeps {
   capabilities: CapabilityIndex
   metrics: MetricsStore
   rates: RateTable
+  derived?: () => Partial<Record<RouteClass, RouteTarget>>
   now?: () => number
 }
 
@@ -59,6 +60,7 @@ export class ModelRouter {
       capabilities: deps.capabilities,
       metrics: deps.metrics,
       rates: deps.rates,
+      ...(deps.derived === undefined ? {} : { derived: deps.derived }),
       breakerOpen: route => this.breakerOpen(route),
     })
   }

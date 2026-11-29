@@ -10,6 +10,8 @@ export interface PolicyDeps {
   capabilities: CapabilityIndex
   metrics: MetricsStore
   rates: RateTable
+  /** Routes derived from the host catalog, used when the config names none. */
+  derived?: () => Partial<Record<RouteClass, RouteTarget>>
   breakerOpen?: (route: RouteTarget) => boolean
 }
 
@@ -51,6 +53,7 @@ export class RoutingPolicy {
 
   candidates(routeClass: RouteClass, needs: OperationNeeds, exclude: RouteTarget[] = []): CandidateSet {
     const { config, capabilities, metrics, rates, breakerOpen } = this.deps
+    const derived = this.deps.derived?.() ?? {}
     const notes: string[] = []
     const rejected: CandidateScore[] = []
     const seen = new Set<string>()
@@ -59,7 +62,10 @@ export class RoutingPolicy {
     const chain = [routeClass, ...FALLBACK_ORDER.filter(entry => entry !== routeClass)]
 
     for (const candidateClass of chain) {
-      const resolved = resolveModelValue(config.models[candidateClass], config.modelAliases)
+      const configured = config.models[candidateClass]
+      const resolved = configured === undefined
+        ? { target: derived[candidateClass], reason: 'derived from the host model catalog' }
+        : resolveModelValue(configured, config.modelAliases)
       if (resolved.target === undefined) {
         notes.push(`${candidateClass}: ${resolved.reason ?? 'no route'}`)
         continue

@@ -434,9 +434,16 @@ Deviations found while implementing (all within the approved shape):
 - **`lib/` is committed.** DSH requires Node ≥ 24.9, but Node refuses type stripping inside
   `node_modules`, so the installed package must run compiled JavaScript. `npm run build` writes
   `lib/`; `scripts/check-build.mjs` fails when it is stale.
-- **`routing.autoRoute` stays off.** Applying a route between steps needs the ordering spike the
-  plan describes; until it is proven, routing is explicit (`aie_route` with `apply`, or the
-  service API).
+- **Auto-routing landed at the claim boundary.** `routing.autoRoute` defaults to true but only
+  acts outside `passive` mode: on `agent/inbox/claimed` the engine classifies the input and calls
+  `agent.model.select()` before the step is prepared, and `turn/end` records the route that ran
+  (`request/header`), the usage (`assistant/message`) and the outcome. A failed turn escalates the
+  next one to the reasoning class. The ordering is the documented one (turn opens before the claim,
+  the model is captured before prompt assembly); a live loop-driver test through
+  `dsh-agent-loop-testkit` is still owed, and per-step routing inside a turn is not attempted.
+- **Routes are derived from the catalog when unset.** `fast`/`economy`/`default` prefer a plain
+  text model, `reasoning` a model that advertises reasoning efforts (largest context as fallback),
+  `vision` a model that accepts images. Config still wins per class.
 
 Not done yet: browser provider, vision, UI testing, persistent traces, managed orchestration,
 benchmarks, and the two browser-gate host exports (phase 5).

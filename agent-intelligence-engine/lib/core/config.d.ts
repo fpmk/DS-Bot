@@ -12,7 +12,7 @@ export interface RoutingWeights {
     latency: number;
 }
 export interface RoutingSettings {
-    /** Apply routing to live agent steps without an explicit request. Off by default. */
+    /** Apply routing to live turns. Ignored in passive mode, which never touches a turn. */
     autoRoute: boolean;
     maxEscalationsPerTask: number;
     breakerFailureThreshold: number;

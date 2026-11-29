@@ -28,6 +28,7 @@ export class RoutingPolicy {
     }
     candidates(routeClass, needs, exclude = []) {
         const { config, capabilities, metrics, rates, breakerOpen } = this.deps;
+        const derived = this.deps.derived?.() ?? {};
         const notes = [];
         const rejected = [];
         const seen = new Set();
@@ -35,7 +36,10 @@ export class RoutingPolicy {
         const usable = [];
         const chain = [routeClass, ...FALLBACK_ORDER.filter(entry => entry !== routeClass)];
         for (const candidateClass of chain) {
-            const resolved = resolveModelValue(config.models[candidateClass], config.modelAliases);
+            const configured = config.models[candidateClass];
+            const resolved = configured === undefined
+                ? { target: derived[candidateClass], reason: 'derived from the host model catalog' }
+                : resolveModelValue(configured, config.modelAliases);
             if (resolved.target === undefined) {
                 notes.push(`${candidateClass}: ${resolved.reason ?? 'no route'}`);
                 continue;

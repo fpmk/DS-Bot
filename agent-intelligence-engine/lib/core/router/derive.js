@@ -1,0 +1,33 @@
+function target(info) {
+    return { provider: info.provider, model: info.model };
+}
+/**
+ * Derive a usable route per class from the models the host actually serves, so the
+ * engine works without a hand-written model map. Only capabilities the adapter
+ * advertises are used; nothing about availability or price is assumed.
+ */
+export function deriveRoutes(index) {
+    const models = index.all();
+    if (models.length === 0)
+        return {};
+    const withVision = models.filter(model => model.inputModalities?.includes('image') === true);
+    const withReasoning = models.filter(model => (model.reasoningEfforts?.length ?? 0) > 0);
+    const textOnly = models.filter(model => model.inputModalities?.includes('image') !== true);
+    const plain = textOnly.filter(model => (model.reasoningEfforts?.length ?? 0) === 0);
+    const largest = [...models].sort((a, b) => (b.contextWindow ?? 0) - (a.contextWindow ?? 0));
+    const fast = plain[0] ?? textOnly[0] ?? models[0];
+    const reasoning = withReasoning[0] ?? largest[0];
+    // A vision route may honestly be absent; then vision operations fall back to the
+    // reasoning route and the decision says image input is unverified.
+    const derived = {};
+    if (fast !== undefined) {
+        derived.fast = target(fast);
+        derived.economy = target(fast);
+        derived.default = target(fast);
+    }
+    if (reasoning !== undefined)
+        derived.reasoning = target(reasoning);
+    if (withVision[0] !== undefined)
+        derived.vision = target(withVision[0]);
+    return derived;
+}

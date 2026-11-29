@@ -14,11 +14,15 @@ Browser intelligence, visual recognition and autonomous UI testing are not imple
 
 - **Capability-based model routing.** Classifies an operation from deterministic signals, asks
   the host's model service what each configured route can do (image input, context window,
-  reasoning efforts), and picks a route. Nothing is hardcoded: routes and prices are configuration.
-- **Escalation and fallback.** A failed fast route can move to a stronger class; a route whose
-  circuit breaker is open is skipped; an unconfigured class falls back instead of failing.
-- **Cost and outcome accounting.** Every attempt can record tokens, latency and outcome; the
-  engine prices it from your price list and reports per-route, per-class and per-task figures.
+  reasoning efforts), and picks a route. When no model map is configured, routes are derived from
+  the catalog the host actually serves; prices are always configuration.
+- **Automatic routing outside passive mode.** On every claimed input it selects the route for the
+  coming turn before the step is prepared, so a cheap model serves simple work and a reasoning
+  model serves debugging/planning. A failed turn escalates the next one to the reasoning class; a
+  route whose circuit breaker is open is skipped; an unconfigured class falls back instead of failing.
+- **Cost and outcome accounting.** Each turn records the route that actually ran, its usage from
+  the host's message event, and its outcome; the engine prices it from your price list and reports
+  per-route, per-class and per-task figures.
 - **Passive tools.** `aie_status`, `aie_route` and `aie_metrics` are available to agents. Nothing
   changes unless a tool is called or `apply: true` is requested.
 
@@ -26,8 +30,11 @@ Browser intelligence, visual recognition and autonomous UI testing are not imple
 
 - It does not write provider adapters. Providers come from DSH adapters
   (`dsh-llm-deepseek`, `dsh-llm-pi-ai`); a route is a `provider/model` pair or an alias.
-- It does not route automatically unless `routing.autoRoute` is on. That switch is experimental:
-  a route can only change at a step boundary, and the engine does not yet listen to step events.
+- It does not route in `passive` mode: passive registers the tools and nothing else. `assisted`
+  (and `managed`) route each turn at the claim boundary; per-step routing inside a turn is not
+  attempted yet, so a mid-turn escalation waits for the next turn.
+- It does not validate a configured route against the catalog; a mistyped `provider/model` is
+  returned and fails later at request time. Derived routes come from the catalog, so they do exist.
 - It does not persist metrics to disk. The ledger is in memory and is rebuilt per process.
 - Prices are estimates from your configuration. DSH publishes no prices, so an unpriced route
   reports `undefined` cost rather than an invented number.
@@ -52,6 +59,7 @@ to any DSH agent. Removing the package removes both; DS Bot is unaffected either
   name: agent-intelligence-engine
   config:
     mode: assisted
+    # Optional: omit and the engine derives routes from the models DSH serves.
     models:
       fast: deepseek/deepseek-flash
       economy: qwen/qwen-flash

@@ -4,6 +4,7 @@ import { Logger } from '../core/logger.ts'
 import type { LogSink } from '../core/logger.ts'
 import { AgentIntelligence } from '../core/service.ts'
 import { registerDsBotPlugin } from '../ds-bot/adapter.ts'
+import { installAutoRouter } from './auto-router.ts'
 import type { DshContext, ToolsService } from './context.ts'
 import { createTools } from './tools.ts'
 
@@ -60,6 +61,8 @@ export function apply(ctx: DshContext, rawConfig: unknown = {}): void {
 
   // Every attachment is guarded: an exception inside an inject callback would otherwise
   // fail the host's boot, which is exactly what the engine promises never to do.
+  ctx.effect(() => installAutoRouter({ ctx, engine, logger }), 'aie:auto-router')
+
   ctx.inject(['llm'], child => {
     try {
       engine.useLlm(child.get('llm') as Parameters<AgentIntelligence['useLlm']>[0])

@@ -8,6 +8,8 @@ export interface PolicyDeps {
     capabilities: CapabilityIndex;
     metrics: MetricsStore;
     rates: RateTable;
+    /** Routes derived from the host catalog, used when the config names none. */
+    derived?: () => Partial<Record<RouteClass, RouteTarget>>;
     breakerOpen?: (route: RouteTarget) => boolean;
 }
 export interface CandidateSet {

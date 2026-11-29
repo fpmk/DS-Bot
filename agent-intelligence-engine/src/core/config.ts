@@ -16,7 +16,7 @@ export interface RoutingWeights {
 }
 
 export interface RoutingSettings {
-  /** Apply routing to live agent steps without an explicit request. Off by default. */
+  /** Apply routing to live turns. Ignored in passive mode, which never touches a turn. */
   autoRoute: boolean
   maxEscalationsPerTask: number
   breakerFailureThreshold: number
@@ -64,7 +64,7 @@ export const DEFAULT_CONFIG: AieConfig = deepFreeze({
     recovery: true,
   },
   routing: {
-    autoRoute: false,
+    autoRoute: true,
     maxEscalationsPerTask: 2,
     breakerFailureThreshold: 3,
     breakerCooldownMs: 60_000,

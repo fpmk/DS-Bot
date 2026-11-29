@@ -5,7 +5,7 @@ import { DEFAULT_CONFIG, resolveConfig, resolveModelValue } from '../lib/core/in
 test('defaults are passive and change nothing by themselves', () => {
   const config = resolveConfig(undefined)
   assert.equal(config.mode, 'passive')
-  assert.equal(config.routing.autoRoute, false)
+  assert.equal(config.routing.autoRoute, true)
   assert.equal(config.routing.maxEscalationsPerTask, 2)
   assert.deepEqual(config.models, {})
   assert.equal(config.features.modelRouting, true)

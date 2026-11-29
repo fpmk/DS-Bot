@@ -3,6 +3,7 @@ import { AieError, describeError } from "../core/errors.js";
 import { Logger } from "../core/logger.js";
 import { AgentIntelligence } from "../core/service.js";
 import { registerDsBotPlugin } from "../ds-bot/adapter.js";
+import { installAutoRouter } from "./auto-router.js";
 import { createTools } from "./tools.js";
 export const name = 'agent-intelligence-engine';
 export const inject = ['tools'];
@@ -56,6 +57,7 @@ export function apply(ctx, rawConfig = {}) {
     }, 'aie:tools');
     // Every attachment is guarded: an exception inside an inject callback would otherwise
     // fail the host's boot, which is exactly what the engine promises never to do.
+    ctx.effect(() => installAutoRouter({ ctx, engine, logger }), 'aie:auto-router');
     ctx.inject(['llm'], child => {
         try {
             engine.useLlm(child.get('llm'));

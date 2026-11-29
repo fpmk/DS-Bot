@@ -6,6 +6,8 @@ import { Logger } from './logger.ts'
 import { MetricsStore } from './metrics.ts'
 import type { CapabilitySource } from './router/capabilities.ts'
 import { CapabilityIndex } from './router/capabilities.ts'
+import type { DerivedRoutes } from './router/derive.ts'
+import { deriveRoutes } from './router/derive.ts'
 import { estimateCost, RateTable } from './router/cost.ts'
 import { classify as classifyOperation } from './router/classifier.ts'
 import { ModelRouter } from './router/router.ts'
@@ -76,6 +78,7 @@ export class AgentIntelligence {
   readonly health: HealthTracker
   private readonly logger: Logger
   private agents: AgentLookup | undefined
+  private derived: DerivedRoutes = {}
 
   constructor(options: ServiceOptions = {}) {
     this.config = resolveConfig(options.config)
@@ -88,10 +91,16 @@ export class AgentIntelligence {
       capabilities: this.capabilities,
       metrics: this.metrics,
       rates: this.rates,
+      derived: () => this.derived,
       ...(options.now === undefined ? {} : { now: options.now }),
     })
     this.health.noteCapabilities({ llm: options.llm !== undefined, pricingCards: this.rates.size })
     this.health.noteModels(this.capabilities.refresh())
+    this.derived = deriveRoutes(this.capabilities)
+    void this.capabilities.whenSettled().then(size => {
+      this.health.noteModels(size)
+      this.derived = deriveRoutes(this.capabilities)
+    }, () => {})
   }
 
   get mode(): IntegrationMode {
@@ -104,7 +113,10 @@ export class AgentIntelligence {
       const count = this.capabilities.setSource(source)
       this.health.noteCapabilities({ llm: source !== undefined })
       this.health.noteModels(count)
-      void this.capabilities.whenSettled().then(size => this.health.noteModels(size), () => {})
+      void this.capabilities.whenSettled().then(size => {
+        this.health.noteModels(size)
+        this.derived = deriveRoutes(this.capabilities)
+      }, () => {})
     } catch (error) {
       // A broken model service degrades discovery; it must not break the host.
       this.health.noteError(error)
@@ -126,7 +138,10 @@ export class AgentIntelligence {
   refreshCapabilities(): void {
     try {
       this.capabilities.refresh()
-      void this.capabilities.whenSettled().then(size => this.health.noteModels(size), () => {})
+      void this.capabilities.whenSettled().then(size => {
+        this.health.noteModels(size)
+        this.derived = deriveRoutes(this.capabilities)
+      }, () => {})
     } catch (error) {
       this.health.noteError(error)
     }
@@ -224,6 +239,7 @@ export class AgentIntelligence {
     mode: IntegrationMode
     health: EngineHealth
     models: AieConfig['models']
+    derived: DerivedRoutes
     breakers: ReturnType<ModelRouter['openBreakers']>
     metrics: MetricsSummary
   } {
@@ -231,6 +247,7 @@ export class AgentIntelligence {
       mode: this.mode,
       health: this.health.report(),
       models: { ...this.config.models },
+      derived: { ...this.derived },
       breakers: this.router.openBreakers(),
       metrics: this.metrics.summary(),
     }

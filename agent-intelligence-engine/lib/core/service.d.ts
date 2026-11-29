@@ -4,6 +4,7 @@ import { Logger } from './logger.ts';
 import { MetricsStore } from './metrics.ts';
 import type { CapabilitySource } from './router/capabilities.ts';
 import { CapabilityIndex } from './router/capabilities.ts';
+import type { DerivedRoutes } from './router/derive.ts';
 import { RateTable } from './router/cost.ts';
 import { ModelRouter } from './router/router.ts';
 import type { RouteOptions } from './router/router.ts';
@@ -61,6 +62,7 @@ export declare class AgentIntelligence {
     readonly health: HealthTracker;
     private readonly logger;
     private agents;
+    private derived;
     constructor(options?: ServiceOptions);
     get mode(): IntegrationMode;
     /** Attach or detach the host model service without rebuilding the engine. */
@@ -87,6 +89,7 @@ export declare class AgentIntelligence {
         mode: IntegrationMode;
         health: EngineHealth;
         models: AieConfig['models'];
+        derived: DerivedRoutes;
         breakers: ReturnType<ModelRouter['openBreakers']>;
         metrics: MetricsSummary;
     };

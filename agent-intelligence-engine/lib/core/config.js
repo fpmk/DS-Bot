@@ -21,7 +21,7 @@ export const DEFAULT_CONFIG = deepFreeze({
         recovery: true,
     },
     routing: {
-        autoRoute: false,
+        autoRoute: true,
         maxEscalationsPerTask: 2,
         breakerFailureThreshold: 3,
         breakerCooldownMs: 60_000,

@@ -25,6 +25,7 @@ export class ModelRouter {
             capabilities: deps.capabilities,
             metrics: deps.metrics,
             rates: deps.rates,
+            ...(deps.derived === undefined ? {} : { derived: deps.derived }),
             breakerOpen: route => this.breakerOpen(route),
         });
     }
