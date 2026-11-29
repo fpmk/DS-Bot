@@ -80,7 +80,7 @@ export function createBrowserTools(vision?: VisionComplete): BrowserToolDefiniti
   {
     name: 'aie_browser_open',
     description: 'Open a URL in the Bot browser and return a structured snapshot of the page.',
-    parameters: { type: 'object', properties: { url: { type: 'string', description: 'The URL to open.' } }, required: ['url'], additionalProperties: false },
+    parameters: { url: { type: 'string', required: true, description: 'The URL to open.' } },
     needsBrowser: true,
     execute: async (args, env) => {
       const url = textArg(args, 'url')
@@ -92,7 +92,7 @@ export function createBrowserTools(vision?: VisionComplete): BrowserToolDefiniti
   {
     name: 'aie_browser_snapshot',
     description: 'Return a structured snapshot of the current page: elements with refs, roles, names, boxes, visibility and obstruction.',
-    parameters: { type: 'object', properties: {}, additionalProperties: false },
+    parameters: {},
     needsBrowser: true,
     execute: async (_args, env) => JSON.stringify(summarize(await env.session.snapshot())),
   },
@@ -100,23 +100,18 @@ export function createBrowserTools(vision?: VisionComplete): BrowserToolDefiniti
     name: 'aie_browser_act',
     description: 'Perform one verified browser action through the intelligence layer: DOM-first targeting, scroll into view, obstruction check, post-action verification and one re-observed retry.',
     parameters: {
-      type: 'object',
-      properties: {
-        action: { type: 'string', enum: ['click', 'type', 'press', 'scroll'] },
-        ref: { type: 'string', description: 'Element ref from the latest snapshot.' },
-        role: { type: 'string', description: 'Element role, used with name.' },
-        name: { type: 'string', description: 'Accessible name or visible text.' },
-        text: { type: 'string', description: 'Text to type, for action=type.' },
-        key: { type: 'string', description: 'Key to press, for action=press.' },
-        submit: { type: 'boolean', description: 'Submit after typing (presses Enter).' },
-        x: { type: 'number', description: 'Point click X, in CSS pixels from the viewport.' },
-        y: { type: 'number', description: 'Point click Y, in CSS pixels from the viewport.' },
-        expect: { type: 'object', description: 'Condition to verify after the action: {kind:"url"|"text"|"element", ...}.' },
-        timeoutMs: { type: 'integer', minimum: 0, maximum: 30000 },
-        retries: { type: 'integer', minimum: 0, maximum: 3 },
-      },
-      required: ['action'],
-      additionalProperties: false,
+      action: { type: 'string', required: true, enum: ['click', 'type', 'press', 'scroll'], description: 'What to do.' },
+      ref: { type: 'string', description: 'Element ref from the latest snapshot.' },
+      role: { type: 'string', description: 'Element role, used with name.' },
+      name: { type: 'string', description: 'Accessible name or visible text.' },
+      text: { type: 'string', description: 'Text to type, for action=type.' },
+      key: { type: 'string', description: 'Key to press, for action=press.' },
+      submit: { type: 'boolean', description: 'Submit after typing (presses Enter).' },
+      x: { type: 'number', description: 'Point click X, in CSS pixels from the viewport.' },
+      y: { type: 'number', description: 'Point click Y, in CSS pixels from the viewport.' },
+      expect: { type: 'json', description: 'Condition to verify after the action: {kind:"url"|"text"|"element", ...}.' },
+      timeoutMs: { type: 'integer', description: 'Verification timeout in milliseconds (0–30000).' },
+      retries: { type: 'integer', description: 'Extra attempts after the first (0–3).' },
     },
     needsBrowser: true,
     execute: async (args, env) => {
@@ -172,19 +167,10 @@ export function createBrowserTools(vision?: VisionComplete): BrowserToolDefiniti
     name: 'aie_browser_test',
     description: 'Run a planned UI test in this browser: navigate, verify each declared condition in code, capture evidence and classify the first failure.',
     parameters: {
-      type: 'object',
-      properties: {
-        objective: { type: 'string' },
-        baseUrl: { type: 'string', description: 'Open this URL before the checks.' },
-        checks: {
-          type: 'array',
-          description: 'Checks to verify: {description, condition:{kind:"url"|"text"|"element",...}, timeoutMs?}.',
-          items: { type: 'object' },
-        },
-        evidence: { type: 'boolean', description: 'Capture a screenshot per check (default true).' },
-      },
-      required: ['objective', 'checks'],
-      additionalProperties: false,
+      objective: { type: 'string', required: true, description: 'What the test proves.' },
+      baseUrl: { type: 'string', description: 'Open this URL before the checks.' },
+      checks: { type: 'array', required: true, items: { type: 'json' }, description: 'Checks to verify: {description, condition:{kind:"url"|"text"|"element",...}, timeoutMs?}.' },
+      evidence: { type: 'boolean', description: 'Capture a screenshot per check (default true).' },
     },
     needsBrowser: true,
     execute: async (args, env) => {
@@ -216,13 +202,8 @@ export function createBrowserTools(vision?: VisionComplete): BrowserToolDefiniti
     name: 'aie_browser_wait',
     description: 'Wait for a deterministic page condition (url, text, element state) with a bounded timeout.',
     parameters: {
-      type: 'object',
-      properties: {
-        condition: { type: 'object', description: '{kind:"url"|"text"|"element", ...}.' },
-        timeoutMs: { type: 'integer', minimum: 0, maximum: 30000 },
-      },
-      required: ['condition'],
-      additionalProperties: false,
+      condition: { type: 'json', required: true, description: '{kind:"url"|"text"|"element", ...}.' },
+      timeoutMs: { type: 'integer', description: 'Timeout in milliseconds (0–30000).' },
     },
     needsBrowser: true,
     execute: async (args, env) => {
@@ -237,12 +218,8 @@ export function createBrowserTools(vision?: VisionComplete): BrowserToolDefiniti
     name: 'aie_browser_look',
     description: 'Locate interactive elements from a screenshot through the vision model. Returns targets with confidence, coordinates tied to the captured viewport, box and expected result.',
     parameters: {
-      type: 'object',
-      properties: {
-        target: { type: 'string', description: 'What to find, in plain words.' },
-        minConfidence: { type: 'number', minimum: 0, maximum: 1 },
-      },
-      additionalProperties: false,
+      target: { type: 'string', description: 'What to find, in plain words.' },
+      minConfidence: { type: 'number', description: 'Minimum confidence, 0–1.' },
     },
     needsBrowser: true,
     execute: async (args, env) => {
@@ -261,7 +238,7 @@ export function createBrowserTools(vision?: VisionComplete): BrowserToolDefiniti
   {
     name: 'aie_browser_shot',
     description: 'Capture a screenshot with its exact viewport, DPR and scroll offsets, so coordinates can be tied to pixels.',
-    parameters: { type: 'object', properties: { fullPage: { type: 'boolean' } }, additionalProperties: false },
+    parameters: { fullPage: { type: 'boolean', description: 'Capture the full scrollable page.' } },
     needsBrowser: true,
     execute: async (args, env) => {
       const shot = await env.session.screenshot(args.fullPage === true ? { fullPage: true } : {})

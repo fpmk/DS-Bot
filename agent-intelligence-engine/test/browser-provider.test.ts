@@ -64,6 +64,24 @@ function tool(name: string, vision?: (request: { prompt: string; image: string }
   return found
 }
 
+test('browser tool parameters use DSH field specs, not raw JSON Schema', () => {
+  const spec = browserProviderSpec() as { toolDefs: Array<{ name: string; parameters: Record<string, unknown> }> }
+  const types = new Set(['string', 'number', 'integer', 'boolean', 'null', 'array', 'object', 'json'])
+  for (const tool of spec.toolDefs) {
+    for (const forbidden of ['type', 'properties', 'required', 'additionalProperties', 'items']) {
+      assert.equal(tool.parameters[forbidden], undefined, `${tool.name} must not pass a raw JSON Schema key "${forbidden}"`)
+    }
+    for (const [field, value] of Object.entries(tool.parameters)) {
+      const schema = value as { type?: string; required?: unknown }
+      assert.equal(typeof schema, 'object', `${tool.name}.${field} is a value schema object`)
+      assert.ok(types.has(schema.type ?? ''), `${tool.name}.${field} has a supported type`)
+      assert.notEqual(typeof schema.required, 'object', `${tool.name}.${field}.required is a flag, not a list`)
+    }
+  }
+  const act = spec.toolDefs.find(tool => tool.name === 'aie_browser_act')!
+  assert.deepEqual((act.parameters.action as { enum?: string[] }).enum, ['click', 'type', 'press', 'scroll'])
+})
+
 test('the provider declares the browser slot and its tools', () => {
   const spec = browserProviderSpec() as { id: string; toolPrefixes: string[]; toolDefs: unknown[]; openSession: unknown; supportsGrants: boolean }
   assert.equal(spec.id, 'aie:browser')
