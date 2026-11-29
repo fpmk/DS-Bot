@@ -3,6 +3,7 @@ import { AieError, describeError } from "../core/errors.js";
 import { Logger } from "../core/logger.js";
 import { AgentIntelligence } from "../core/service.js";
 import { registerDsBotPlugin } from "../ds-bot/adapter.js";
+import { registerBrowserProvider } from "../ds-bot/browser.js";
 import { installAutoRouter } from "./auto-router.js";
 import { createModelCall } from "./model-call.js";
 import { createTools } from "./tools.js";
@@ -84,6 +85,18 @@ export function apply(ctx, rawConfig = {}) {
         }
     });
     // DS Bot may mount before or after this row; inject waits for the service either way.
+    ctx.inject(['dsBotBrowser'], child => {
+        try {
+            const dispose = registerBrowserProvider(child);
+            logger.info(dispose === undefined ? 'aie: browser slot unavailable; no browser provider registered' : 'aie: browser provider registered');
+            child.effect(() => () => {
+                dispose?.();
+            }, 'aie:browser');
+        }
+        catch (error) {
+            logger.warn('aie: registering the browser provider failed:', describeError(error));
+        }
+    });
     ctx.inject(['dsBotPlugins'], child => {
         try {
             const dispose = registerDsBotPlugin(child);

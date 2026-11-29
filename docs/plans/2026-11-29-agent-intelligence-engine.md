@@ -458,6 +458,11 @@ verification with polling, and a recovery-aware action layer that scrolls into v
 obstructed click, verifies the effect and retries once with a fresh observation instead of
 repeating the same click.
 
-Not done yet: the Playwright driver and the DS Bot browser-slot provider (phase 5), vision, UI
-testing, persistent traces, managed orchestration, benchmarks, and the two browser-gate host
-exports. `aie_execute` therefore plans and routes model calls, but cannot drive a browser yet.
+Phase 5b landed: a Playwright-backed driver (persistent per-Bot profile or CDP attach), a
+structured DOM snapshot with viewport metadata, coordinate pointing, and a DS Bot browser-slot
+provider (`aie:browser`) with five tools. The approved host change is in: `mountBrowserPlugin`
+passes `authorize(action)` into `openSession`, so a custom session can ask the same write gate as
+the builtin one. `builtin:refs` stays the default; the provider is opt-in.
+
+Not done yet: vision (element recognition from screenshots / visual diff), UI testing, persistent
+traces, managed orchestration, the config surface, benchmarks.

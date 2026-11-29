@@ -36,6 +36,9 @@ Browser intelligence, visual recognition and autonomous UI testing are not imple
 - It does not route in `passive` mode: passive registers the tools and nothing else. `assisted`
   (and `managed`) route each turn at the claim boundary; per-step routing inside a turn is not
   attempted yet, so a mid-turn escalation waits for the next turn.
+- The browser provider is **opt-in**: it registers into DS Bot's exclusive browser slot but
+  `builtin:refs` stays the default until you switch, and it needs `playwright-core`, which this
+  package now depends on.
 - It does not validate a configured route against the catalog; a mistyped `provider/model` is
   returned and fails later at request time. Derived routes come from the catalog, so they do exist.
 - It does not persist metrics to disk. The ledger is in memory and is rebuilt per process.
@@ -100,6 +103,16 @@ An invalid configuration fails plugin activation with the exact path, for exampl
 | `aie_route` | Classify and route one operation; `apply: true` with `agentId` applies the decision to a live agent between steps |
 | `aie_execute` | Plan, act, verify, recover and report one task; model calls go through the routed host stream |
 | `aie_metrics` | Metrics and, with `taskId`, that task's budget report |
+
+## Browser provider (opt-in)
+
+When DS Bot serves its browser slot, the engine registers a provider (`aie:browser`) with five
+tools: `aie_browser_open`, `aie_browser_snapshot`, `aie_browser_act`, `aie_browser_wait`,
+`aie_browser_shot`. The snapshot carries refs, roles, names, boxes, viewport/DPR/scroll, and
+obstruction; `act` resolves DOM-first, scrolls into view, refuses an obstructed click, verifies the
+effect and retries once with a fresh observation. Writes still go through DS Bot's approval gate:
+the host now passes it into a custom `openSession`, so a third-party session is not a way around
+the gate. Switch to it in the Plugins panel's browser slot; `builtin:refs` remains the default.
 
 ## Programmatic API
 

@@ -4,6 +4,7 @@ import { Logger } from '../core/logger.ts'
 import type { LogSink } from '../core/logger.ts'
 import { AgentIntelligence } from '../core/service.ts'
 import { registerDsBotPlugin } from '../ds-bot/adapter.ts'
+import { registerBrowserProvider } from '../ds-bot/browser.ts'
 import { installAutoRouter } from './auto-router.ts'
 import { createModelCall } from './model-call.ts'
 import type { DshContext, ToolsService } from './context.ts'
@@ -88,6 +89,18 @@ export function apply(ctx: DshContext, rawConfig: unknown = {}): void {
   })
 
   // DS Bot may mount before or after this row; inject waits for the service either way.
+  ctx.inject(['dsBotBrowser'], child => {
+    try {
+      const dispose = registerBrowserProvider(child)
+      logger.info(dispose === undefined ? 'aie: browser slot unavailable; no browser provider registered' : 'aie: browser provider registered')
+      child.effect(() => () => {
+        dispose?.()
+      }, 'aie:browser')
+    } catch (error) {
+      logger.warn('aie: registering the browser provider failed:', describeError(error))
+    }
+  })
+
   ctx.inject(['dsBotPlugins'], child => {
     try {
       const dispose = registerDsBotPlugin(child)
