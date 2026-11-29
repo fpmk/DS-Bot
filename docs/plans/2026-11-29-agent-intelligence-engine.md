@@ -494,5 +494,10 @@ reason when the answer is unusable; `runTestPlan` executes it with code-driven a
 and the app/network/environment/infrastructure/uncertain classification. A model cannot introduce
 selectors or scripts: unknown actions are dropped and custom conditions are rejected.
 
-Not done yet: the live vision model call and its tool, the aie_test_run/aie_vision tools wired to
-DSH, a GUI settings page, and the live agent-loop ordering test.
+Hybrid interaction landed: when the DOM cannot resolve a named target, `aie_browser_act` asks
+`aie_browser_look` (vision) for a viewport-tied point, clicks it and verifies the effect exactly like
+a DOM action; coordinates are only used after vision grounds them, and the result says which
+strategy ran. The vision model is injected, so the attachment-based live call still needs wiring.
+
+Not done yet: the live attachment-based vision call, a GUI settings page, and the live agent-loop
+ordering test.

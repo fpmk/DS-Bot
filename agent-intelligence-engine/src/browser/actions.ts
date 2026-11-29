@@ -30,6 +30,11 @@ export interface ActionResult {
   failure?: { class: ActionFailureClass; message: string }
 }
 
+function isPoint(target: Target | undefined): boolean {
+  return target !== undefined && target.x !== undefined && target.y !== undefined
+    && target.ref === undefined && target.role === undefined && target.name === undefined && target.text === undefined
+}
+
 function failureOf(resolution: Resolution): ActionFailureClass {
   if (resolution.candidates.length > 1) return 'ambiguous'
   return 'not-found'
@@ -79,7 +84,7 @@ export async function performAction(driver: BrowserDriver, request: ActionReques
         lastDetail = error instanceof Error ? error.message : String(error)
         continue
       }
-    } else {
+    } else if (!isPoint(request.target)) {
       const resolution = resolveTarget(snapshot, request.target ?? {})
       if (resolution.found === undefined) {
         lastFailure = failureOf(resolution)
@@ -112,14 +117,14 @@ export async function performAction(driver: BrowserDriver, request: ActionReques
           continue
         }
       }
-      try {
-        if (request.action === 'click') await driver.click(request.target ?? {})
-        else await driver.type(request.target ?? {}, request.text ?? '', request.submit === true)
-      } catch (error) {
-        lastFailure = 'action'
-        lastDetail = error instanceof Error ? error.message : String(error)
-        continue
-      }
+    }
+    try {
+      if (request.action === 'click') await driver.click(request.target ?? {})
+      else if (request.action === 'type') await driver.type(request.target ?? {}, request.text ?? '', request.submit === true)
+    } catch (error) {
+      lastFailure = 'action'
+      lastDetail = error instanceof Error ? error.message : String(error)
+      continue
     }
 
     if (options.verify === undefined) {

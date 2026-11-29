@@ -1,5 +1,6 @@
 import type { PlaywrightSession } from '../browser/playwright.ts';
 import type { Condition } from '../browser/types.ts';
+import type { VisionComplete } from '../vision/types.ts';
 import type { DshContext } from '../dsh/context.ts';
 export declare const BROWSER_PROVIDER_ID = "aie:browser";
 export declare const BROWSER_TOOL_PREFIX = "aie_browser_";
@@ -27,9 +28,12 @@ interface BrowserToolDefinition {
 }
 /** A condition is data so a model can request it; arbitrary code never crosses the tool boundary. */
 export declare function conditionFrom(value: unknown): Condition | undefined;
-export declare const TOOLS: BrowserToolDefinition[];
+/** Vision is optional: without it every action stays DOM-first, unchanged. */
+export declare function createBrowserTools(vision?: VisionComplete): BrowserToolDefinition[];
 export declare function openSession(options: BrowserProviderOpenOptions): Promise<PlaywrightSession>;
-export declare function browserProviderSpec(): Record<string, unknown>;
+export declare function browserProviderSpec(vision?: VisionComplete): Record<string, unknown>;
 /** Register the browser provider when DS Bot serves the browser slot. */
-export declare function registerBrowserProvider(ctx: DshContext): (() => void) | undefined;
+export declare function registerBrowserProvider(ctx: DshContext, options?: {
+    vision?: VisionComplete;
+}): (() => void) | undefined;
 export {};

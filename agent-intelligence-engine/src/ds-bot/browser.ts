@@ -1,10 +1,12 @@
 import { performAction } from '../browser/actions.ts'
+import { locateWithVision } from '../browser/hybrid.ts'
 import { conditionFromJson, targetFromJson } from '../browser/conditions.ts'
 import { openPlaywrightSession } from '../browser/playwright.ts'
 import type { PlaywrightSession } from '../browser/playwright.ts'
 import { accessibleSummary } from '../browser/resolve.ts'
 import type { Condition, Target } from '../browser/types.ts'
 import { runUiTest } from '../testing/ui.ts'
+import type { VisionComplete } from '../vision/types.ts'
 import { verifyCondition } from '../browser/verify.ts'
 import type { DshContext } from '../dsh/context.ts'
 
@@ -72,7 +74,9 @@ function summarize(snapshot: Awaited<ReturnType<PlaywrightSession['snapshot']>>)
   }
 }
 
-export const TOOLS: BrowserToolDefinition[] = [
+/** Vision is optional: without it every action stays DOM-first, unchanged. */
+export function createBrowserTools(vision?: VisionComplete): BrowserToolDefinition[] {
+  return [
   {
     name: 'aie_browser_open',
     description: 'Open a URL in the Bot browser and return a structured snapshot of the page.',
@@ -124,19 +128,40 @@ export const TOOLS: BrowserToolDefinition[] = [
       const target = targetFrom(args)
       const text = textArg(args, 'text')
       const key = textArg(args, 'key')
-      const result = await performAction(env.session, {
-        action,
+      const options = {
+        ...(condition === undefined ? {} : { verify: condition }),
+        ...(numberArg(args, 'timeoutMs') === undefined ? {} : { timeoutMs: numberArg(args, 'timeoutMs') }),
+        ...(numberArg(args, 'retries') === undefined ? {} : { retries: numberArg(args, 'retries') }),
+      }
+      const request = {
+        action: action as 'click' | 'type' | 'press' | 'scroll',
         ...(Object.keys(target).length === 0 ? {} : { target }),
         ...(text === undefined ? {} : { text }),
         ...(args.submit === true ? { submit: true } : {}),
         ...(key === undefined ? {} : { key }),
-      }, {
-        ...(condition === undefined ? {} : { verify: condition }),
-        ...(numberArg(args, 'timeoutMs') === undefined ? {} : { timeoutMs: numberArg(args, 'timeoutMs') }),
-        ...(numberArg(args, 'retries') === undefined ? {} : { retries: numberArg(args, 'retries') }),
-      })
+      }
+      let result = await performAction(env.session, request, options)
+      let strategy: 'dom' | 'hybrid' = 'dom'
+      // DOM could not resolve a named target: ask vision for a point, then act and verify it.
+      const wanted = textArg(args, 'name') ?? textArg(args, 'text')
+      if (!result.ok && vision !== undefined && action === 'click' && wanted !== undefined
+        && (result.failure?.class === 'not-found' || result.failure?.class === 'ambiguous')) {
+        try {
+          const located = await locateWithVision(env.session, wanted, vision)
+          if (located !== undefined) {
+            result = await performAction(env.session, {
+              action: 'click',
+              target: { x: located.location.x, y: located.location.y },
+            }, options)
+            strategy = 'hybrid'
+          }
+        } catch {
+          // Vision failure leaves the DOM diagnosis in place.
+        }
+      }
       return JSON.stringify({
         ...result,
+        strategy,
         resolution: result.resolution === undefined
           ? undefined
           : { reason: result.resolution.reason, candidates: result.resolution.candidates.map(candidate => candidate.ref) },
@@ -209,6 +234,31 @@ export const TOOLS: BrowserToolDefinition[] = [
     },
   },
   {
+    name: 'aie_browser_look',
+    description: 'Locate interactive elements from a screenshot through the vision model. Returns targets with confidence, coordinates tied to the captured viewport, box and expected result.',
+    parameters: {
+      type: 'object',
+      properties: {
+        target: { type: 'string', description: 'What to find, in plain words.' },
+        minConfidence: { type: 'number', minimum: 0, maximum: 1 },
+      },
+      additionalProperties: false,
+    },
+    needsBrowser: true,
+    execute: async (args, env) => {
+      if (vision === undefined) return JSON.stringify({ ok: false, error: 'no vision model is configured' })
+      const target = textArg(args, 'target') ?? 'interactive elements a user would act on'
+      try {
+        const location = await locateWithVision(env.session, target, vision)
+        return JSON.stringify(location === undefined
+          ? { ok: false, error: 'the vision model found no target above the confidence threshold' }
+          : { ok: true, ...location })
+      } catch (error) {
+        return JSON.stringify({ ok: false, error: error instanceof Error ? error.message : String(error) })
+      }
+    },
+  },
+  {
     name: 'aie_browser_shot',
     description: 'Capture a screenshot with its exact viewport, DPR and scroll offsets, so coordinates can be tied to pixels.',
     parameters: { type: 'object', properties: { fullPage: { type: 'boolean' } }, additionalProperties: false },
@@ -218,7 +268,8 @@ export const TOOLS: BrowserToolDefinition[] = [
       return { text: `Screenshot ${shot.viewport.width}x${shot.viewport.height} @${shot.viewport.dpr} dpr, scroll ${shot.viewport.scrollX},${shot.viewport.scrollY}`, image: shot.data }
     },
   },
-]
+  ]
+}
 
 export async function openSession(options: BrowserProviderOpenOptions): Promise<PlaywrightSession> {
   return openPlaywrightSession({
@@ -231,7 +282,7 @@ export async function openSession(options: BrowserProviderOpenOptions): Promise<
   })
 }
 
-export function browserProviderSpec(): Record<string, unknown> {
+export function browserProviderSpec(vision?: VisionComplete): Record<string, unknown> {
   return {
     id: BROWSER_PROVIDER_ID,
     name: 'Agent Intelligence Engine Browser',
@@ -239,22 +290,22 @@ export function browserProviderSpec(): Record<string, unknown> {
     category: 'browser',
     supportsGrants: true,
     controlsPane: true,
-    toolPrefixes: TOOLS.map(tool => tool.name),
+    toolPrefixes: createBrowserTools().map(tool => tool.name),
     locales: {
       zh: {
         name: 'Agent Intelligence Engine 浏览器',
         description: 'DOM 优先的浏览器交互：结构化快照、动作后校验、坐标点击与重新观察后的一次重试。',
       },
     },
-    toolDefs: TOOLS,
+    toolDefs: createBrowserTools(vision),
     openSession,
   }
 }
 
 /** Register the browser provider when DS Bot serves the browser slot. */
-export function registerBrowserProvider(ctx: DshContext): (() => void) | undefined {
+export function registerBrowserProvider(ctx: DshContext, options: { vision?: VisionComplete } = {}): (() => void) | undefined {
   const service = ctx.get('dsBotBrowser') as { registerProvider?: (spec: unknown) => (() => void) | undefined } | undefined
   if (service?.registerProvider === undefined) return undefined
-  const dispose = service.registerProvider(browserProviderSpec())
+  const dispose = service.registerProvider(browserProviderSpec(options.vision))
   return typeof dispose === 'function' ? dispose : () => {}
 }

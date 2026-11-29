@@ -1,5 +1,7 @@
 export { performAction } from './actions.ts';
 export { conditionFromJson, targetFromJson } from './conditions.ts';
+export { locateWithVision } from './hybrid.ts';
+export type { VisionLocation } from './hybrid.ts';
 export type { ActionFailureClass, ActionOptions, ActionRequest, ActionResult } from './actions.ts';
 export { accessibleSummary, resolveTarget } from './resolve.ts';
 export type { Resolution } from './resolve.ts';

@@ -116,8 +116,10 @@ An invalid configuration fails plugin activation with the exact path, for exampl
 ## Browser provider (opt-in)
 
 When DS Bot serves its browser slot, the engine registers a provider (`aie:browser`) with five
-tools: `aie_browser_open`, `aie_browser_snapshot`, `aie_browser_act`, `aie_browser_wait`,
-`aie_browser_shot`. The snapshot carries refs, roles, names, boxes, viewport/DPR/scroll, and
+tools: `aie_browser_open`, `aie_browser_snapshot`, `aie_browser_act`, `aie_browser_test`,
+`aie_browser_wait`, `aie_browser_look`, `aie_browser_shot`. With a vision model attached,
+`look` returns screenshot-grounded coordinates and `act` falls back to them when the DOM cannot
+resolve a named target — vision proposes, the act then verifies the effect like any other action. The snapshot carries refs, roles, names, boxes, viewport/DPR/scroll, and
 obstruction; `act` resolves DOM-first, scrolls into view, refuses an obstructed click, verifies the
 effect and retries once with a fresh observation. Writes still go through DS Bot's approval gate:
 the host now passes it into a custom `openSession`, so a third-party session is not a way around

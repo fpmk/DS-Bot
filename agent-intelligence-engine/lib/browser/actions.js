@@ -1,5 +1,9 @@
 import { accessibleSummary, resolveTarget } from "./resolve.js";
 import { verifyCondition } from "./verify.js";
+function isPoint(target) {
+    return target !== undefined && target.x !== undefined && target.y !== undefined
+        && target.ref === undefined && target.role === undefined && target.name === undefined && target.text === undefined;
+}
 function failureOf(resolution) {
     if (resolution.candidates.length > 1)
         return 'ambiguous';
@@ -51,7 +55,7 @@ export async function performAction(driver, request, options = {}) {
                 continue;
             }
         }
-        else {
+        else if (!isPoint(request.target)) {
             const resolution = resolveTarget(snapshot, request.target ?? {});
             if (resolution.found === undefined) {
                 lastFailure = failureOf(resolution);
@@ -85,17 +89,17 @@ export async function performAction(driver, request, options = {}) {
                     continue;
                 }
             }
-            try {
-                if (request.action === 'click')
-                    await driver.click(request.target ?? {});
-                else
-                    await driver.type(request.target ?? {}, request.text ?? '', request.submit === true);
-            }
-            catch (error) {
-                lastFailure = 'action';
-                lastDetail = error instanceof Error ? error.message : String(error);
-                continue;
-            }
+        }
+        try {
+            if (request.action === 'click')
+                await driver.click(request.target ?? {});
+            else if (request.action === 'type')
+                await driver.type(request.target ?? {}, request.text ?? '', request.submit === true);
+        }
+        catch (error) {
+            lastFailure = 'action';
+            lastDetail = error instanceof Error ? error.message : String(error);
+            continue;
         }
         if (options.verify === undefined) {
             return { ok: true, attempts: attempt, evidence: evidenceOf(snapshot, 'action completed') };

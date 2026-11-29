@@ -57,8 +57,8 @@ class FakeSession {
   async close(): Promise<void> {}
 }
 
-function tool(name: string) {
-  const spec = browserProviderSpec() as { toolDefs: Array<{ name: string; needsBrowser?: boolean; execute: (args: Record<string, unknown>, env: unknown) => unknown }> }
+function tool(name: string, vision?: (request: { prompt: string; image: string }) => Promise<{ text: string }>) {
+  const spec = browserProviderSpec(vision) as { toolDefs: Array<{ name: string; needsBrowser?: boolean; execute: (args: Record<string, unknown>, env: unknown) => unknown }> }
   const found = spec.toolDefs.find(entry => entry.name === name)
   assert.ok(found, `tool ${name} exists`)
   return found
@@ -67,8 +67,8 @@ function tool(name: string) {
 test('the provider declares the browser slot and its tools', () => {
   const spec = browserProviderSpec() as { id: string; toolPrefixes: string[]; toolDefs: unknown[]; openSession: unknown; supportsGrants: boolean }
   assert.equal(spec.id, 'aie:browser')
-  assert.equal(spec.toolPrefixes.length, 6)
-  assert.equal(spec.toolDefs.length, 6)
+  assert.equal(spec.toolPrefixes.length, 7)
+  assert.equal(spec.toolDefs.length, 7)
   assert.equal(typeof spec.openSession, 'function')
   assert.equal(spec.supportsGrants, true)
 })
@@ -123,6 +123,40 @@ test('a planned UI test verifies checks and classifies a defect', async () => {
   }, { session, botId: 'b' })))
   assert.equal(failing.ok, false)
   assert.equal(failing.classification, 'application')
+})
+
+test('vision locates a target and reports viewport-tied coordinates', async () => {
+  const session = new FakeSession(page([]))
+  const vision = async () => ({ text: JSON.stringify({ targets: [{ target: 'Connect', location: { x: 100, y: 200 }, confidence: 0.9, interaction: 'click' }] }) })
+  const result = JSON.parse(String(await tool('aie_browser_look', vision).execute({ target: 'Connect' }, { session, botId: 'b' })))
+  assert.equal(result.ok, true)
+  assert.equal(result.location.x, 100)
+  assert.equal(result.screenshot.width, 1280)
+})
+
+test('hybrid clicking falls back to vision coordinates when the DOM cannot resolve', async () => {
+  const session = new FakeSession(page([]))
+  const vision = async () => ({ text: JSON.stringify({ targets: [{ target: 'Connect', location: { x: 50, y: 60 }, confidence: 0.9 }] }) })
+  const result = JSON.parse(String(await tool('aie_browser_act', vision).execute({ action: 'click', name: 'Connect' }, { session, botId: 'b' })))
+  assert.equal(result.ok, true)
+  assert.equal(result.strategy, 'hybrid')
+  assert.deepEqual(session.actions, ['click'])
+})
+
+test('without vision the DOM diagnosis stands and nothing is clicked', async () => {
+  const session = new FakeSession(page([]))
+  const result = JSON.parse(String(await tool('aie_browser_act').execute({ action: 'click', name: 'Connect' }, { session, botId: 'b' })))
+  assert.equal(result.ok, false)
+  assert.equal(result.strategy, 'dom')
+  assert.equal(result.failure.class, 'not-found')
+  assert.deepEqual(session.actions, [])
+})
+
+test('look without a vision model says so instead of failing silently', async () => {
+  const session = new FakeSession(page([]))
+  const result = JSON.parse(String(await tool('aie_browser_look').execute({ target: 'Connect' }, { session, botId: 'b' })))
+  assert.equal(result.ok, false)
+  assert.match(result.error, /no vision model/)
 })
 
 test('wait uses the condition and reports the detail', async () => {
