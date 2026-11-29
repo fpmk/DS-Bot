@@ -76,6 +76,17 @@ test('the llm service is attached when it appears and detached on unload', () =>
   assert.equal(engine.status().health.modelsKnown, 1)
 })
 
+test('a throwing host service cannot break an injector', () => {
+  const h = harness()
+  apply(h.ctx, {})
+  h.services.set('llm', { listProviders: () => { throw new Error('no adapter') } })
+  const injector = h.injectors.find(entry => entry.deps.includes('llm'))!
+  assert.doesNotThrow(() => injector.callback(h.ctx))
+  const engine = h.services.get('agentIntelligence') as AgentIntelligence
+  assert.equal(engine.status().health.capabilities.llm, true)
+  assert.equal(engine.status().health.modelsKnown, 0)
+})
+
 test('a missing tools service fails with a clear error', () => {
   const h = harness(false)
   assert.throws(() => apply(h.ctx, {}), /tools service is required/)
