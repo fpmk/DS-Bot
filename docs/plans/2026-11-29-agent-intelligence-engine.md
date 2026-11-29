@@ -514,7 +514,14 @@ reported `llm`, `agents` and `dsBot` attached, all five tools (`aie_status`, `ai
 `aie:browser` provider registered in the browser slot beside the builtins while `builtin:readonly`
 stayed active — the opt-in default held.
 
-The GUI settings page landed: the plugin exports a `Config` schema with volatile fields (a
+The GUI has two surfaces. In **DS Bot's own front ends (desktop app and its web UI)** the app
+renders its own bundled SPA and never loads DSH client modules, and its engine settings service
+does not list the engine's namespace, so a nav page cannot come from the plugin. Instead Bots
+render an interactive settings card: `aie_settings_view` returns a declarative DS Bot view
+(mode choice, auto-route toggle, four route choices from the connected models, budget numbers,
+Save) and a mapping; the Bot renders it with `show_view`, and applies the submitted inputs with
+`aie_config`. A system-prompt line teaches that flow. In **DSH Web / DSH Desktop** the plugin still
+ships a real settings page: the plugin exports a `Config` schema with volatile fields (a
 hand-written `client.js` module-loader artifact registers `Settings → Agent Intelligence Engine`,
 editing mode, auto-routing, the four route classes (picked from the live model catalog, including
 the local-agent routes DS Bot connects, with Auto and a custom escape hatch), budgets and price

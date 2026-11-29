@@ -41,6 +41,9 @@ Browser intelligence, visual recognition and autonomous UI testing are not imple
 - It does not route in `passive` mode: passive registers the tools and nothing else. `assisted`
   (and `managed`) route each turn at the claim boundary; per-step routing inside a turn is not
   attempted yet, so a mid-turn escalation waits for the next turn.
+- DS Bot's desktop app cannot host a plugin's DSH settings page: it renders its own bundled
+  frontend and never loads DSH client modules. That is why the in-chat settings card exists; a
+  nav-based page inside DS Bot's own Settings would be a DS Bot core feature, not a plugin one.
 - The browser provider is **opt-in**: it registers into DS Bot's exclusive browser slot but
   `builtin:refs` stays the default until you switch, and it needs `playwright-core`, which this
   package now depends on.
@@ -100,7 +103,19 @@ to any DSH agent. Removing the package removes both; DS Bot is unaffected either
 An invalid configuration fails plugin activation with the exact path, for example
 `Invalid configuration at config.mode: must be one of passive, assisted, managed`.
 
-## Settings page (GUI)
+## Settings (GUI)
+
+There are two GUI surfaces, because the two DS Bot front ends differ:
+
+- **DS Bot desktop app / Web-UI app:** ask any Bot *"open the Agent Intelligence Engine settings"*.
+  The Bot calls `aie_settings_view`, renders DS Bot's declarative widget card with a mode choice,
+  auto-route toggle, route choices, budget numbers and **Save**, then applies the submitted values
+  with `aie_config`. The card is a normal DS Bot view: no HTML, no scripts, and the answer returns
+  to the Bot. A system-prompt line teaches Bots this flow.
+- **DSH Web / DSH Desktop (the DSH front end, not DS Bot's own app):** a real
+  **Settings → Agent Intelligence Engine** page, backed by the plugin's volatile `Config` fields.
+
+## Settings page in DSH's own front end
 
 **Settings → Agent Intelligence Engine** in DS Bot (or the DSH Plugins page where DS Bot is not
 installed) edits everything the engine needs:

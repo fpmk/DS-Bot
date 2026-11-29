@@ -1,3 +1,4 @@
+import { settingsViewPayload } from "../settings/view.js";
 const CATEGORIES = [
     'chat', 'extraction', 'navigation', 'browser', 'dom', 'vision',
     'planning', 'debugging', 'recovery', 'verification', 'testing', 'unknown',
@@ -109,6 +110,16 @@ export function createTools(engine) {
                     ...(maxRetries === undefined ? {} : { maxRetries }),
                 });
                 return json(report);
+            },
+        },
+        {
+            name: 'aie_settings_view',
+            description: 'Build the interactive settings card for the Agent Intelligence Engine. Return the JSON to the user flow: call show_view with its show_view payload (await_reply true), then apply the submitted values with aie_config using the mapping.',
+            parameters: {},
+            output: TEXT_OUTPUT,
+            execute: async () => {
+                const models = engine.capabilities.all();
+                return json(settingsViewPayload(engine.config, { models }));
             },
         },
         {

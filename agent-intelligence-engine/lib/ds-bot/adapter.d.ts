@@ -13,7 +13,9 @@ export interface DsBotPluginDescriptorSpec {
         name: string;
         description: string;
     }>;
-    mount: () => {
+    mount: (host?: {
+        addSystemPrompt?: (text: string) => void;
+    }) => {
         dispose: () => void;
     };
 }

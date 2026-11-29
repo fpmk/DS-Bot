@@ -13,7 +13,7 @@ export interface DsBotPluginDescriptorSpec {
   toolPrefixes: string[]
   supportsPerBot: boolean
   locales: Record<string, { name: string; description: string }>
-  mount: () => { dispose: () => void }
+  mount: (host?: { addSystemPrompt?: (text: string) => void }) => { dispose: () => void }
 }
 
 /** The part of `ctx.dsBotPlugins` this adapter uses. */
@@ -48,7 +48,13 @@ export function registerDsBotPlugin(ctx: DshContext, options: { version?: string
         description: '为每个操作选择合适模型，验证执行结果，并为 Bot 提供浏览器智能。',
       },
     },
-    mount: () => ({ dispose: () => {} }),
+    mount: (host?: { addSystemPrompt?: (text: string) => void }) => {
+      host?.addSystemPrompt?.(
+        'To change the Agent Intelligence Engine settings, call aie_settings_view and render its show_view payload with show_view (await_reply true). '
+        + 'When the user submits, apply the returned values with aie_config using its mapping: route values "" mean Auto.',
+      )
+      return { dispose: () => {} }
+    },
   }
   const define = registry.defineBotPlugin
   const descriptor = typeof define === 'function' ? define(spec) : spec

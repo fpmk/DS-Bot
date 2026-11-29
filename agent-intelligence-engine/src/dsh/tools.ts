@@ -1,6 +1,7 @@
 import type { AgentIntelligence, ModelSelectable } from '../core/service.ts'
 import type { Operation, OperationCategory, RouteClass } from '../core/types.ts'
 import type { ToolDefinition } from './context.ts'
+import { settingsViewPayload } from '../settings/view.ts'
 
 const CATEGORIES: OperationCategory[] = [
   'chat', 'extraction', 'navigation', 'browser', 'dom', 'vision',
@@ -107,6 +108,16 @@ export function createTools(engine: AgentIntelligence): ToolDefinition[] {
           ...(maxRetries === undefined ? {} : { maxRetries }),
         })
         return json(report)
+      },
+    },
+    {
+      name: 'aie_settings_view',
+      description: 'Build the interactive settings card for the Agent Intelligence Engine. Return the JSON to the user flow: call show_view with its show_view payload (await_reply true), then apply the submitted values with aie_config using the mapping.',
+      parameters: {},
+      output: TEXT_OUTPUT,
+      execute: async () => {
+        const models = engine.capabilities.all()
+        return json(settingsViewPayload(engine.config, { models }))
       },
     },
     {

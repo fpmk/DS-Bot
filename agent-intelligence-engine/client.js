@@ -209,7 +209,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'configForms', 'remote', 'remote.session'],
+      inject: ['slots', 'configForms', 'remote'],
       apply(ctx) {
         return ctx.effect(() => ctx.configForms.whileServed([ENTRY_ID], () => ctx.slots.inject('settings.section', () => ctx.slots.register({
           name: 'settings.section',

@@ -51,7 +51,7 @@ test('apply provides the service and the passive tools', async () => {
   const h = harness()
   apply(h.ctx, { models: { fast: 'alpha/fast' } })
   assert.ok(h.services.get('agentIntelligence') instanceof AgentIntelligence)
-  assert.deepEqual(h.tools.map(tool => tool.name).sort(), ['aie_config', 'aie_execute', 'aie_metrics', 'aie_route', 'aie_status'])
+  assert.deepEqual(h.tools.map(tool => tool.name).sort(), ['aie_config', 'aie_execute', 'aie_metrics', 'aie_route', 'aie_settings_view', 'aie_status'])
   for (const tool of h.tools) {
     const definition = tool as unknown as { output?: { schema?: unknown; render?: unknown } }
     assert.ok(definition.output?.schema, `${tool.name} declares an output schema`)
@@ -156,7 +156,7 @@ test('unloading removes tools and disposes the engine', () => {
   const h = harness()
   apply(h.ctx, {})
   for (const dispose of h.disposers.reverse()) dispose()
-  assert.deepEqual(h.removed.sort(), ['aie_config', 'aie_execute', 'aie_metrics', 'aie_route', 'aie_status'])
+  assert.deepEqual(h.removed.sort(), ['aie_config', 'aie_execute', 'aie_metrics', 'aie_route', 'aie_settings_view', 'aie_status'])
 })
 
 test('the DS Bot adapter registers a per-Bot switchable plugin row', () => {
