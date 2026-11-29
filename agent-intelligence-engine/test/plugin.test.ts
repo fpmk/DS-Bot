@@ -51,7 +51,7 @@ test('apply provides the service and the passive tools', async () => {
   const h = harness()
   apply(h.ctx, { models: { fast: 'alpha/fast' } })
   assert.ok(h.services.get('agentIntelligence') instanceof AgentIntelligence)
-  assert.deepEqual(h.tools.map(tool => tool.name).sort(), ['aie_execute', 'aie_metrics', 'aie_route', 'aie_status'])
+  assert.deepEqual(h.tools.map(tool => tool.name).sort(), ['aie_config', 'aie_execute', 'aie_metrics', 'aie_route', 'aie_status'])
   for (const tool of h.tools) {
     const definition = tool as unknown as { output?: { schema?: unknown; render?: unknown } }
     assert.ok(definition.output?.schema, `${tool.name} declares an output schema`)
@@ -97,6 +97,21 @@ test('aie_execute runs a plan through the host model stream', async () => {
   assert.equal(report.steps[0].output, 'hi there')
 })
 
+test('aie_config changes the mode at runtime and rejects a bad patch', async () => {
+  const h = harness()
+  apply(h.ctx, {})
+  const configTool = h.tools.find(tool => tool.name === 'aie_config')!
+  const changed = JSON.parse(String(await configTool.execute({ mode: 'assisted' }, {})))
+  assert.equal(changed.mode, 'assisted')
+  assert.equal(changed.updated, true)
+  const engine = h.services.get('agentIntelligence') as AgentIntelligence
+  assert.equal(engine.mode, 'assisted')
+  const rejected = JSON.parse(String(await configTool.execute({ mode: 'turbo' }, {})))
+  assert.equal(rejected.updated, false)
+  assert.match(rejected.error, /config\.mode/)
+  assert.equal(engine.mode, 'assisted')
+})
+
 test('a throwing host service cannot break an injector', () => {
   const h = harness()
   apply(h.ctx, {})
@@ -122,7 +137,7 @@ test('unloading removes tools and disposes the engine', () => {
   const h = harness()
   apply(h.ctx, {})
   for (const dispose of h.disposers.reverse()) dispose()
-  assert.deepEqual(h.removed.sort(), ['aie_execute', 'aie_metrics', 'aie_route', 'aie_status'])
+  assert.deepEqual(h.removed.sort(), ['aie_config', 'aie_execute', 'aie_metrics', 'aie_route', 'aie_status'])
 })
 
 test('the DS Bot adapter registers a per-Bot switchable plugin row', () => {

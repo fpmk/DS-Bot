@@ -4,6 +4,8 @@ export { AieError, describeError } from './errors.ts';
 export * from '../browser/index.ts';
 export * from '../vision/index.ts';
 export * from '../testing/index.ts';
+export * from '../orchestration/index.ts';
+export * from '../monitoring/index.ts';
 export * from './execution/index.ts';
 export { HealthTracker } from './health.ts';
 export { Logger, SILENT_LOGGER } from './logger.ts';

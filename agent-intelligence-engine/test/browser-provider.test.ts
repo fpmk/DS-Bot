@@ -67,8 +67,8 @@ function tool(name: string) {
 test('the provider declares the browser slot and its tools', () => {
   const spec = browserProviderSpec() as { id: string; toolPrefixes: string[]; toolDefs: unknown[]; openSession: unknown; supportsGrants: boolean }
   assert.equal(spec.id, 'aie:browser')
-  assert.equal(spec.toolPrefixes.length, 5)
-  assert.equal(spec.toolDefs.length, 5)
+  assert.equal(spec.toolPrefixes.length, 6)
+  assert.equal(spec.toolDefs.length, 6)
   assert.equal(typeof spec.openSession, 'function')
   assert.equal(spec.supportsGrants, true)
 })
@@ -108,6 +108,21 @@ test('act refuses an ambiguous target without clicking', async () => {
   assert.equal(result.ok, false)
   assert.equal(result.failure.class, 'ambiguous')
   assert.deepEqual(session.actions, [])
+})
+
+test('a planned UI test verifies checks and classifies a defect', async () => {
+  const session = new FakeSession(page([]))
+  const passing = JSON.parse(String(await tool('aie_browser_test').execute({
+    objective: 'the page is ready',
+    checks: [{ description: 'url is the app', condition: { kind: 'url', contains: '/app' } }],
+  }, { session, botId: 'b' })))
+  assert.equal(passing.ok, true)
+  const failing = JSON.parse(String(await tool('aie_browser_test').execute({
+    objective: 'shows a receipt',
+    checks: [{ description: 'receipt is visible', condition: { kind: 'text', contains: 'receipt' }, timeoutMs: 1 }],
+  }, { session, botId: 'b' })))
+  assert.equal(failing.ok, false)
+  assert.equal(failing.classification, 'application')
 })
 
 test('wait uses the condition and reports the detail', async () => {

@@ -4,13 +4,17 @@ import { AIE_API_VERSION, AIE_VERSION } from './version.ts'
 /** Tracks the capabilities the engine actually found at runtime. No health check hook
  * exists in the DSH plugin contract, so this is reported on demand instead. */
 export class HealthTracker {
-  private readonly mode: IntegrationMode
+  private mode: IntegrationMode
   private capabilities = { llm: false, agents: false, dsBot: false, pricingCards: 0 }
   private modelsKnown = 0
   private breakersOpen = 0
   private lastError: string | undefined
 
   constructor(mode: IntegrationMode) {
+    this.mode = mode
+  }
+
+  noteMode(mode: IntegrationMode): void {
     this.mode = mode
   }
 

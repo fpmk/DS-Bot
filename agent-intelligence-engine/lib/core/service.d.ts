@@ -50,23 +50,25 @@ export interface BudgetReport {
     maxLlmCallsPerTask?: number;
     exhausted: boolean;
 }
-/**
- * The engine's host-agnostic façade. Everything it returns is data; it never touches a
- * session unless a caller explicitly applies a decision to an agent.
- */
 export declare class AgentIntelligence {
-    readonly config: AieConfig;
+    private current;
     readonly metrics: MetricsStore;
     readonly capabilities: CapabilityIndex;
-    readonly rates: RateTable;
-    readonly router: ModelRouter;
+    private currentRates;
+    private currentRouter;
     readonly health: HealthTracker;
     private readonly logger;
     private agents;
     private derived;
     private host;
+    get config(): AieConfig;
+    get rates(): RateTable;
+    get router(): ModelRouter;
     constructor(options?: ServiceOptions);
     get mode(): IntegrationMode;
+    /** Apply a runtime configuration patch (mode, routes, pricing, limits, routing). The
+     * patch is validated as a whole before anything changes, so a bad edit is rejected. */
+    reconfigure(patch: Record<string, unknown>): AieConfig;
     /** Attach or detach the host model service without rebuilding the engine. */
     useLlm(source: CapabilitySource | undefined): void;
     useAgents(source: AgentLookup | undefined): void;

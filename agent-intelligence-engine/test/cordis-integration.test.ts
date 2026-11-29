@@ -41,7 +41,7 @@ test('the plugin mounts, routes and unloads in a real Cordis runtime', { skip: e
     route(operation: { text: string }): { route: { provider: string; model: string } | null }
   }
   assert.equal(engine.status().mode, 'passive')
-  assert.deepEqual([...registered].sort(), ['aie_execute', 'aie_metrics', 'aie_route', 'aie_status'])
+  assert.deepEqual([...registered].sort(), ['aie_config', 'aie_execute', 'aie_metrics', 'aie_route', 'aie_status'])
 
   // A service provided after mount reaches the engine through ctx.inject.
   root.provide('llm', {
@@ -56,5 +56,5 @@ test('the plugin mounts, routes and unloads in a real Cordis runtime', { skip: e
   assert.equal(decision.route?.model, 'fast')
 
   await fiber.dispose()
-  assert.deepEqual([...removed].sort(), ['aie_execute', 'aie_metrics', 'aie_route', 'aie_status'])
+  assert.deepEqual([...removed].sort(), ['aie_config', 'aie_execute', 'aie_metrics', 'aie_route', 'aie_status'])
 })

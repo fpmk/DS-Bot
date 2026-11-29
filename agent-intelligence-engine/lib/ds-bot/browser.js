@@ -1,6 +1,7 @@
 import { performAction } from "../browser/actions.js";
 import { openPlaywrightSession } from "../browser/playwright.js";
 import { accessibleSummary } from "../browser/resolve.js";
+import { runUiTest } from "../testing/ui.js";
 import { verifyCondition } from "../browser/verify.js";
 export const BROWSER_PROVIDER_ID = 'aie:browser';
 export const BROWSER_TOOL_PREFIX = 'aie_browser_';
@@ -135,6 +136,52 @@ export const TOOLS = [
                     ? undefined
                     : { reason: result.resolution.reason, candidates: result.resolution.candidates.map(candidate => candidate.ref) },
             });
+        },
+    },
+    {
+        name: 'aie_browser_test',
+        description: 'Run a planned UI test in this browser: navigate, verify each declared condition in code, capture evidence and classify the first failure.',
+        parameters: {
+            type: 'object',
+            properties: {
+                objective: { type: 'string' },
+                baseUrl: { type: 'string', description: 'Open this URL before the checks.' },
+                checks: {
+                    type: 'array',
+                    description: 'Checks to verify: {description, condition:{kind:"url"|"text"|"element",...}, timeoutMs?}.',
+                    items: { type: 'object' },
+                },
+                evidence: { type: 'boolean', description: 'Capture a screenshot per check (default true).' },
+            },
+            required: ['objective', 'checks'],
+            additionalProperties: false,
+        },
+        needsBrowser: true,
+        execute: async (args, env) => {
+            const objective = textArg(args, 'objective');
+            if (objective === undefined)
+                return JSON.stringify({ ok: false, error: 'objective is required' });
+            const checks = Array.isArray(args.checks)
+                ? args.checks.flatMap(entry => {
+                    const item = entry;
+                    const condition = conditionFrom(item.condition);
+                    if (condition === undefined)
+                        return [];
+                    return [{
+                            description: typeof item.description === 'string' ? item.description : 'check',
+                            condition,
+                            ...(numberArg(item, 'timeoutMs') === undefined ? {} : { timeoutMs: numberArg(item, 'timeoutMs') }),
+                        }];
+                })
+                : [];
+            const report = await runUiTest({
+                objective,
+                driver: env.session,
+                ...(textArg(args, 'baseUrl') === undefined ? {} : { baseUrl: textArg(args, 'baseUrl') }),
+                checks,
+                evidence: args.evidence !== false,
+            });
+            return JSON.stringify(report);
         },
     },
     {

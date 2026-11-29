@@ -71,33 +71,64 @@ export interface BudgetReport {
  * The engine's host-agnostic façade. Everything it returns is data; it never touches a
  * session unless a caller explicitly applies a decision to an agent.
  */
+function mergeConfig(current: AieConfig, patch: Record<string, unknown>): Record<string, unknown> {
+  const nested = (key: 'routing' | 'features' | 'limits' | 'models') => ({
+    ...(current[key] as Record<string, unknown>),
+    ...(patch[key] === undefined ? {} : (patch[key] as Record<string, unknown>)),
+  })
+  const weightsPatch = (patch.routing as Record<string, unknown> | undefined)?.weights as Record<string, unknown> | undefined
+  return {
+    ...current,
+    ...patch,
+    models: nested('models'),
+    features: nested('features'),
+    routing: {
+      ...nested('routing'),
+      weights: weightsPatch === undefined ? { ...current.routing.weights } : { ...current.routing.weights, ...weightsPatch },
+    },
+    limits: nested('limits'),
+  }
+}
+
 export class AgentIntelligence {
-  readonly config: AieConfig
+  private current: AieConfig
   readonly metrics = new MetricsStore()
   readonly capabilities: CapabilityIndex
-  readonly rates: RateTable
-  readonly router: ModelRouter
+  private currentRates: RateTable
+  private currentRouter: ModelRouter
   readonly health: HealthTracker
   private readonly logger: Logger
   private agents: AgentLookup | undefined
   private derived: DerivedRoutes = {}
   private host: ExecutionHost = {}
 
+  get config(): AieConfig {
+    return this.current
+  }
+
+  get rates(): RateTable {
+    return this.currentRates
+  }
+
+  get router(): ModelRouter {
+    return this.currentRouter
+  }
+
   constructor(options: ServiceOptions = {}) {
-    this.config = resolveConfig(options.config)
-    this.logger = options.logger ?? new Logger(this.config.logLevel)
-    this.rates = new RateTable(this.config.pricing)
+    this.current = resolveConfig(options.config)
+    this.logger = options.logger ?? new Logger(this.current.logLevel)
+    this.currentRates = new RateTable(this.current.pricing)
     this.capabilities = new CapabilityIndex(options.llm)
-    this.health = new HealthTracker(this.config.mode)
-    this.router = new ModelRouter({
-      config: this.config,
+    this.health = new HealthTracker(this.current.mode)
+    this.currentRouter = new ModelRouter({
+      config: this.current,
       capabilities: this.capabilities,
       metrics: this.metrics,
-      rates: this.rates,
+      rates: this.currentRates,
       derived: () => this.derived,
       ...(options.now === undefined ? {} : { now: options.now }),
     })
-    this.health.noteCapabilities({ llm: options.llm !== undefined, pricingCards: this.rates.size })
+    this.health.noteCapabilities({ llm: options.llm !== undefined, pricingCards: this.currentRates.size })
     this.health.noteModels(this.capabilities.refresh())
     this.derived = deriveRoutes(this.capabilities)
     void this.capabilities.whenSettled().then(size => {
@@ -107,7 +138,26 @@ export class AgentIntelligence {
   }
 
   get mode(): IntegrationMode {
-    return this.config.mode
+    return this.current.mode
+  }
+
+  /** Apply a runtime configuration patch (mode, routes, pricing, limits, routing). The
+   * patch is validated as a whole before anything changes, so a bad edit is rejected. */
+  reconfigure(patch: Record<string, unknown>): AieConfig {
+    const next = resolveConfig(mergeConfig(this.current, patch))
+    this.current = next
+    this.currentRates = new RateTable(next.pricing)
+    this.currentRouter = new ModelRouter({
+      config: next,
+      capabilities: this.capabilities,
+      metrics: this.metrics,
+      rates: this.currentRates,
+      derived: () => this.derived,
+    })
+    this.health.noteMode(next.mode)
+    this.health.noteCapabilities({ pricingCards: this.currentRates.size })
+    this.logger.info('aie: configuration updated (mode=%s)', next.mode)
+    return next
   }
 
   /** Attach or detach the host model service without rebuilding the engine. */
@@ -241,7 +291,7 @@ export class AgentIntelligence {
 
   budget(taskId: string): BudgetReport {
     const spend = this.metrics.taskSpend(taskId)
-    const { maxCostUsdPerTask, maxLlmCallsPerTask } = this.config.limits
+    const { maxCostUsdPerTask, maxLlmCallsPerTask } = this.current.limits
     const costExhausted = maxCostUsdPerTask !== undefined && spend.costUsd >= maxCostUsdPerTask
     const callsExhausted = maxLlmCallsPerTask !== undefined && spend.attempts >= maxLlmCallsPerTask
     return {
@@ -266,7 +316,7 @@ export class AgentIntelligence {
     return {
       mode: this.mode,
       health: this.health.report(),
-      models: { ...this.config.models },
+      models: { ...this.current.models },
       derived: { ...this.derived },
       breakers: this.router.openBreakers(),
       metrics: this.metrics.summary(),

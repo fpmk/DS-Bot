@@ -10,6 +10,9 @@ export class HealthTracker {
     constructor(mode) {
         this.mode = mode;
     }
+    noteMode(mode) {
+        this.mode = mode;
+    }
     noteCapabilities(patch) {
         this.capabilities = { ...this.capabilities, ...patch };
     }

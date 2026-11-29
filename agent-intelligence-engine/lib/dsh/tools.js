@@ -112,6 +112,52 @@ export function createTools(engine) {
             },
         },
         {
+            name: 'aie_config',
+            description: 'Read or change the engine configuration at runtime: mode, route classes, routing, limits and prices. Changes last for this process unless a settings page persists them.',
+            parameters: {
+                type: 'object',
+                properties: {
+                    mode: { type: 'string', enum: ['passive', 'assisted', 'managed'] },
+                    autoRoute: { type: 'boolean', description: 'Route live turns outside passive mode.' },
+                    models: { type: 'object', description: 'Route class → "provider/model", alias or {provider, model, reasoningEffort?}.' },
+                    routing: { type: 'object', description: 'maxEscalationsPerTask, breakerFailureThreshold, breakerCooldownMs, weights.' },
+                    limits: { type: 'object', description: 'maxConcurrentTasks, maxCostUsdPerTask, maxLlmCallsPerTask.' },
+                    pricing: { type: 'array', description: 'Price cards: provider, model, inputPerMillion, outputPerMillion.' },
+                    readOnly: { type: 'boolean', description: 'Only return the effective configuration.' },
+                },
+                additionalProperties: false,
+            },
+            output: TEXT_OUTPUT,
+            execute: async (args) => {
+                const effective = (config) => ({
+                    mode: config.mode,
+                    models: config.models,
+                    routing: config.routing,
+                    limits: config.limits,
+                    pricing: config.pricing.length,
+                });
+                if (args.readOnly === true)
+                    return json(effective(engine.config));
+                const patch = {};
+                for (const key of ['mode', 'autoRoute', 'models', 'routing', 'limits', 'pricing']) {
+                    if (args[key] === undefined)
+                        continue;
+                    if (key === 'autoRoute')
+                        patch.routing = { ...patch.routing, autoRoute: args.autoRoute };
+                    else
+                        patch[key] = args[key];
+                }
+                if (Object.keys(patch).length === 0)
+                    return json(effective(engine.config));
+                try {
+                    return json({ ...effective(engine.reconfigure(patch)), updated: true });
+                }
+                catch (error) {
+                    return json({ updated: false, error: error instanceof Error ? error.message : String(error) });
+                }
+            },
+        },
+        {
             name: 'aie_metrics',
             description: 'Read execution metrics: attempts, success rate, cost estimate, per-route and per-class breakdown, and per-task spend when taskId is given.',
             parameters: {

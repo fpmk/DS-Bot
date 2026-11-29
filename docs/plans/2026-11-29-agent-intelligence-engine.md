@@ -471,5 +471,12 @@ declared checks in code, captures screenshot evidence, stops at the first failur
 as application, network, environment, infrastructure or uncertain. Both are host-agnostic and
 covered by fake drivers/images. The live vision model call and the tool surface are not wired yet.
 
-Not done yet: wiring vision/test tools into DSH, the autonomous test planner, persistent traces,
-managed orchestration, the config surface, benchmarks.
+Phase 7 core landed: `TaskOrchestrator` runs independent subtasks with bounded concurrency,
+per-task budgets, failure isolation and an aggregated cost/call report; `TraceStore` keeps a
+bounded, filterable execution trace; `aie_config` changes mode, route classes, routing, limits
+and prices at runtime (validated as a whole, in-memory for the process); and the browser provider
+gained `aie_browser_test`, which runs a planned UI test in the current session with evidence and
+failure classification.
+
+Not done yet: the live vision model call and its tool, the autonomous test planner that writes
+checks, a persisted settings surface, benchmark harness, and the live agent-loop ordering test.
