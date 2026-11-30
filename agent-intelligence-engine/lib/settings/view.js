@@ -3,6 +3,7 @@ const CLASSES = [
     ['economyRoute', 'economy', 'Economy route', 'Cheap bulk or extraction work'],
     ['reasoningRoute', 'reasoning', 'Reasoning route', 'Planning, debugging, recovery and test analysis'],
     ['visionRoute', 'vision', 'Vision route', 'Screenshots and visual recognition; must accept images'],
+    ['decisionRoute', 'decision', 'Decision route', 'Planning a task before execution; instruction following over speed'],
 ];
 function routeValue(config, routeClass) {
     const value = config.models[routeClass];
@@ -40,7 +41,7 @@ export function buildSettingsView(config, choices) {
     const children = [
         {
             type: 'text',
-            text: 'Changes apply to the running engine. Routes left on **Auto** are derived from the models DS Bot is connected to.',
+            text: 'Changes apply to the running engine and are saved for the next start. Routes left on **Auto** are derived from the models DS Bot is connected to.',
         },
         {
             type: 'choice',
@@ -92,6 +93,7 @@ export const SETTINGS_MAPPING = {
     economyRoute: 'aie_config.models.economy ("" = auto)',
     reasoningRoute: 'aie_config.models.reasoning ("" = auto)',
     visionRoute: 'aie_config.models.vision ("" = auto)',
+    decisionRoute: 'aie_config.models.decision ("" = auto)',
     maxCost: 'aie_config.limits.maxCostUsdPerTask',
     maxCalls: 'aie_config.limits.maxLlmCallsPerTask',
 };
@@ -100,7 +102,7 @@ export function settingsViewPayload(config, choices) {
         instructions: [
             'Render this with show_view and await_reply true: call show_view with exactly { title, view } below.',
             'When the user submits, read answers[0].values.inputs (choice/toggle/number ids) and answers[0].values.fields for form fields,',
-            'then call aie_config once with the mapped settings. Empty route values mean Auto. Do not ask again after saving.',
+            'then call aie_config once with the mapped settings and persist: true, so the choice survives a restart. Empty route values mean Auto. Do not ask again after saving.',
         ].join(' '),
         show_view: { title: 'Agent Intelligence Engine', view: buildSettingsView(config, choices) },
         mapping: SETTINGS_MAPPING,

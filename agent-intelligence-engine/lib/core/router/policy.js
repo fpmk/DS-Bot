@@ -1,9 +1,9 @@
 import { resolveModelValue } from "../config.js";
 // Classes are tried in this order when the preferred class has no usable route.
-const FALLBACK_ORDER = ['fast', 'default', 'reasoning', 'economy', 'vision'];
+const FALLBACK_ORDER = ['fast', 'default', 'reasoning', 'decision', 'economy', 'vision'];
 // A fallback class must score strictly worse than the preferred one; the numbers are
 // relative, not measured quality.
-const CLASS_BASE = { fast: 1, default: 0.9, reasoning: 0.85, economy: 0.8, vision: 0.8 };
+const CLASS_BASE = { fast: 1, default: 0.9, reasoning: 0.85, decision: 0.85, economy: 0.8, vision: 0.8 };
 function routeKey(route) {
     return `${route.provider}/${route.model}${route.reasoningEffort === undefined ? '' : `:${route.reasoningEffort}`}`;
 }

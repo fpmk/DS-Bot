@@ -1,6 +1,6 @@
 import { AieError } from "./errors.js";
 const MODES = ['passive', 'assisted', 'managed'];
-const ROUTE_CLASSES = ['default', 'fast', 'economy', 'reasoning', 'vision'];
+const ROUTE_CLASSES = ['default', 'fast', 'economy', 'reasoning', 'vision', 'decision'];
 const LOG_LEVELS = ['silent', 'error', 'warn', 'info', 'debug'];
 const TOP_KEYS = ['mode', 'models', 'modelAliases', 'features', 'routing', 'pricing', 'limits', 'logLevel'];
 const FEATURE_KEYS = ['modelRouting', 'browserIntelligence', 'visualRecognition', 'autonomousTesting', 'recovery'];

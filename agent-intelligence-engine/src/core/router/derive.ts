@@ -31,7 +31,11 @@ export function deriveRoutes(index: CapabilityIndex): DerivedRoutes {
     derived.economy = target(fast)
     derived.default = target(fast)
   }
-  if (reasoning !== undefined) derived.reasoning = target(reasoning)
+  if (reasoning !== undefined) {
+    derived.reasoning = target(reasoning)
+    // Deciding is instruction following, so the same model serves it until one is chosen.
+    derived.decision = target(reasoning)
+  }
   if (withVision[0] !== undefined) derived.vision = target(withVision[0])
   return derived
 }

@@ -81,6 +81,11 @@ export declare class AgentIntelligence {
     loadPersistedConfig(): Promise<boolean>;
     /** Supply or replace the hooks the execution engine calls (model calls, tools). */
     useHost(host: ExecutionHost): void;
+    /**
+     * Plan with the decision route when the host can call a model, then run the plan: the
+     * plan itself is data, so a bad answer simply falls back to the deterministic plan.
+     */
+    private planExecution;
     /** Run one plan: route operations, verify what code can verify, recover, report. */
     execute(options: ExecutionOptions): Promise<ExecutionReport>;
     /** Re-discover models after the host reports a catalog change. */

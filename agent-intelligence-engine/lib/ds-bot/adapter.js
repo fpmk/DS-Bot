@@ -14,6 +14,9 @@ export function registerDsBotPlugin(ctx, options = {}) {
         return undefined;
     const spec = {
         id: AIE_PLUGIN_ID,
+        // The DSH bundle this row speaks for. DS Bot drops a bundle's own row once a registered
+        // plugin names its package, so the engine is listed once instead of twice.
+        packageName: AIE_PLUGIN_ID,
         name: 'Agent Intelligence Engine',
         description: 'Routes each operation to the right model, verifies execution, and adds browser intelligence for Bots.',
         version: options.version ?? AIE_VERSION,
@@ -27,8 +30,10 @@ export function registerDsBotPlugin(ctx, options = {}) {
             },
         },
         mount: (host) => {
-            host?.addSystemPrompt?.('To change the Agent Intelligence Engine settings, call aie_settings_view and render its show_view payload with show_view (await_reply true). '
-                + 'When the user submits, apply the returned values with aie_config using its mapping: route values "" mean Auto.');
+            host?.addSystemPrompt?.('When the user asks whether the Agent Intelligence Engine is working, what it is doing, or how much it cost, call aie_dashboard and render its show_view payload with show_view. '
+                + 'To change its settings, call aie_settings_view and render its show_view payload with show_view (await_reply true). '
+                + 'When the user submits, apply the returned values with aie_config using its mapping, and pass persist: true so the choice survives a restart. '
+                + 'Route values "" mean Auto.');
             return { dispose: () => { } };
         },
     };

@@ -9,6 +9,7 @@ import { estimateCost, RateTable } from "./router/cost.js";
 import { classify as classifyOperation } from "./router/classifier.js";
 import { ModelRouter } from "./router/router.js";
 import { ExecutionEngine } from "./execution/index.js";
+import { buildExecutionPlanPrompt, parseExecutionPlan } from "./execution/planner.js";
 /**
  * The engine's host-agnostic façade. Everything it returns is data; it never touches a
  * session unless a caller explicitly applies a decision to an agent.
@@ -160,6 +161,26 @@ export class AgentIntelligence {
     useHost(host) {
         this.host = { ...this.host, ...host };
     }
+    /**
+     * Plan with the decision route when the host can call a model, then run the plan: the
+     * plan itself is data, so a bad answer simply falls back to the deterministic plan.
+     */
+    async planExecution(objective, taskId) {
+        const complete = this.host.complete;
+        if (complete === undefined)
+            return undefined;
+        const decision = this.route({ text: objective.slice(0, 500), routeClass: 'decision' });
+        if (decision.route === null)
+            return undefined;
+        try {
+            const answer = await complete({ prompt: buildExecutionPlanPrompt(objective), route: decision.route, taskId });
+            return parseExecutionPlan(answer.text, objective);
+        }
+        catch (error) {
+            this.health.noteError(error);
+            return undefined;
+        }
+    }
     /** Run one plan: route operations, verify what code can verify, recover, report. */
     async execute(options) {
         const engine = new ExecutionEngine({
@@ -169,7 +190,8 @@ export class AgentIntelligence {
             rates: this.rates,
             host: this.host,
         });
-        return engine.run(options);
+        const plan = options.plan ?? await this.planExecution(options.objective, options.taskId ?? 'aie-plan');
+        return engine.run({ ...options, ...(plan === undefined ? {} : { plan }) });
     }
     /** Re-discover models after the host reports a catalog change. */
     refreshCapabilities() {

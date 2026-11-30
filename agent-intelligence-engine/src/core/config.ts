@@ -42,7 +42,7 @@ export interface AieConfig {
 }
 
 const MODES: IntegrationMode[] = ['passive', 'assisted', 'managed']
-const ROUTE_CLASSES: RouteClass[] = ['default', 'fast', 'economy', 'reasoning', 'vision']
+const ROUTE_CLASSES: RouteClass[] = ['default', 'fast', 'economy', 'reasoning', 'vision', 'decision']
 const LOG_LEVELS: LogLevel[] = ['silent', 'error', 'warn', 'info', 'debug']
 const TOP_KEYS = ['mode', 'models', 'modelAliases', 'features', 'routing', 'pricing', 'limits', 'logLevel']
 const FEATURE_KEYS = ['modelRouting', 'browserIntelligence', 'visualRecognition', 'autonomousTesting', 'recovery']

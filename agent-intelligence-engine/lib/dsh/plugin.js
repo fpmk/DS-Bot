@@ -5,7 +5,7 @@ import { AgentIntelligence } from "../core/service.js";
 import { registerDsBotPlugin } from "../ds-bot/adapter.js";
 import { registerBrowserProvider } from "../ds-bot/browser.js";
 import { createAttachmentVision } from "./vision-call.js";
-import { Config, engineConfigFromRow, readRowConfig } from "./config-schema.js";
+import { Config, engineConfigFromRow, readRowConfig, updateGuiChoices } from "./config-schema.js";
 import { installAutoRouter } from "./auto-router.js";
 import { createModelCall } from "./model-call.js";
 import { ConfigStore, configPathFor } from "../config/index.js";
@@ -36,17 +36,51 @@ export function apply(ctx, rawConfig = {}) {
     const engine = new AgentIntelligence({ config, logger });
     if (Config === undefined)
         logger.warn('aie: settings schema unavailable (schemastery not resolvable); the settings page will not appear');
+    // The route fields are selects, so the form offers only models this host serves. The
+    // catalog arrives after mount (the llm service may appear late), and routes change with
+    // the settings, so the offers are refreshed whenever either can have moved.
+    const routeText = (value) => {
+        if (typeof value === 'string')
+            return value.trim();
+        const target = value;
+        return typeof target?.provider === 'string' && typeof target.model === 'string' ? `${target.provider}/${target.model}` : '';
+    };
+    const syncGuiChoices = () => {
+        try {
+            updateGuiChoices({
+                models: engine.capabilities.all().map(info => ({
+                    provider: info.provider,
+                    model: info.model,
+                    ...(info.inputModalities === undefined ? {} : { images: info.inputModalities.includes('image') }),
+                })),
+                aliases: Object.keys(engine.config.modelAliases ?? {}),
+                current: {
+                    fast: routeText(engine.config.models.fast),
+                    economy: routeText(engine.config.models.economy),
+                    reasoning: routeText(engine.config.models.reasoning),
+                    vision: routeText(engine.config.models.vision),
+                    decision: routeText(engine.config.models.decision),
+                },
+            });
+        }
+        catch (error) {
+            logger.warn('aie: updating the settings choices failed:', describeError(error));
+        }
+    };
     // The settings page writes volatile fields; this row's live references make them
     // visible without a restart, so re-read and apply them before work starts.
     let appliedSignature = JSON.stringify(readRow());
     const syncSettings = () => {
         try {
+            // Runs every poll, so a catalog that settles late still reaches the form.
+            syncGuiChoices();
             const next = readRow();
             const signature = JSON.stringify(next);
             if (signature === appliedSignature)
                 return;
             engine.reconfigure(next);
             appliedSignature = signature;
+            syncGuiChoices();
             logger.info('aie: settings changed; configuration applied without a restart');
         }
         catch (error) {
@@ -111,10 +145,33 @@ export function apply(ctx, rawConfig = {}) {
         try {
             const llm = child.get('llm');
             engine.useLlm(llm);
+            syncGuiChoices();
+            // The catalog is read asynchronously; offer its models as soon as it settles.
+            void engine.capabilities.whenSettled().then(() => syncGuiChoices());
             const complete = createModelCall(llm);
             if (complete !== undefined)
                 engine.useHost({ complete });
-            child.on?.('llm/models-updated', () => engine.refreshCapabilities());
+            const refreshCatalog = () => {
+                engine.refreshCapabilities();
+                syncGuiChoices();
+            };
+            // `llm/models-updated` says a provider's catalog changed; `llm/adapters-updated`
+            // says a provider registered — the event that matters when this row mounts first.
+            child.on?.('llm/models-updated', refreshCatalog);
+            child.on?.('llm/adapters-updated', refreshCatalog);
+            // Providers may register without any event reaching this row (a late adapter, or a
+            // host whose boot order differs), so keep asking for a bounded while the catalog is
+            // empty. `health.modelsKnown` is what tells a user whether that discovery worked.
+            let catalogChecks = 0;
+            const ensureCatalog = () => {
+                if (engine.capabilities.size > 0 || catalogChecks >= 20)
+                    return;
+                catalogChecks += 1;
+                refreshCatalog();
+                const timer = setTimeout(ensureCatalog, 500);
+                timer.unref?.();
+            };
+            ensureCatalog();
             child.effect(() => () => engine.useLlm(undefined), 'aie:llm');
         }
         catch (error) {

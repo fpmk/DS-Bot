@@ -13,6 +13,8 @@ export interface DsBotPluginDescriptorSpec {
         name: string;
         description: string;
     }>;
+    /** The DSH bundle this row belongs to; DS Bot lists a package once, not once per face. */
+    packageName: string;
     mount: (host?: {
         addSystemPrompt?: (text: string) => void;
     }) => {

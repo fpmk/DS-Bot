@@ -1,9 +1,10 @@
 import { settingsViewPayload } from "../settings/view.js";
+import { dashboardPayload } from "../settings/dashboard.js";
 const CATEGORIES = [
     'chat', 'extraction', 'navigation', 'browser', 'dom', 'vision',
     'planning', 'debugging', 'recovery', 'verification', 'testing', 'unknown',
 ];
-const CLASSES = ['default', 'fast', 'economy', 'reasoning', 'vision'];
+const CLASSES = ['default', 'fast', 'economy', 'reasoning', 'vision', 'decision'];
 function json(value) {
     return JSON.stringify(value, null, 2);
 }
@@ -86,7 +87,7 @@ export function createTools(engine) {
         },
         {
             name: 'aie_execute',
-            description: 'Run a task through the execution engine: plan, route each model call, verify, recover, and return a structured report.',
+            description: 'Run a task through the execution engine: plan with the decision route (one extra model call), route each model call, verify, recover, and return a structured report.',
             parameters: {
                 type: 'object',
                 properties: {
@@ -110,6 +111,25 @@ export function createTools(engine) {
                     ...(maxRetries === undefined ? {} : { maxRetries }),
                 });
                 return json(report);
+            },
+        },
+        {
+            name: 'aie_dashboard',
+            description: 'Show the live Agent Intelligence Engine dashboard in the chat: mode, the route in effect per class, completed turns, route decisions, success rate, estimated cost, open breakers and the last routed turns. Read-only, no configuration change.',
+            parameters: { type: 'object', properties: {}, additionalProperties: false },
+            output: TEXT_OUTPUT,
+            execute: async () => {
+                const status = engine.status();
+                const { metrics, recent } = engine.summary(20);
+                return json(dashboardPayload({
+                    mode: status.mode,
+                    health: status.health,
+                    models: status.models,
+                    derived: status.derived,
+                    breakers: status.breakers,
+                    metrics,
+                    recent,
+                }));
             },
         },
         {

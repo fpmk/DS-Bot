@@ -62,3 +62,55 @@ export function planTask(objective: string): ExecutionPlan {
   }
   return { version: 1, objective: text, operations }
 }
+
+const PLAN_KINDS = new Set(['llm', 'wait'])
+const MAX_MODEL_OPERATIONS = 8
+
+/** The instruction for a decision-model planning call: data only, no prose around it. */
+export function buildExecutionPlanPrompt(objective: string, maxOperations = MAX_MODEL_OPERATIONS): string {
+  return [
+    'You plan a short task as a JSON list of steps. Return JSON only, no prose:',
+    '{"operations":[{"kind":"llm","description":"...","prompt":"..."}|{"kind":"wait","description":"...","waitMs":100}]}',
+    'Rules: use only "llm" and "wait"; each llm prompt must stand alone; between 1 and '
+      + `${maxOperations} steps; never invent tools, URLs or data.`,
+    `Objective: ${objective.trim()}`,
+  ].join('\n')
+}
+
+/**
+ * Read a plan the decision model wrote. Only steps the engine can run without trusting the
+ * model are accepted, and a malformed answer means "no plan" rather than a failed task.
+ */
+export function parseExecutionPlan(text: string, objective: string): ExecutionPlan | undefined {
+  const start = text.indexOf('{')
+  const end = text.lastIndexOf('}')
+  if (start === -1 || end <= start) return undefined
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text.slice(start, end + 1))
+  } catch {
+    return undefined
+  }
+  const list = (parsed as { operations?: unknown } | null)?.operations
+  if (!Array.isArray(list)) return undefined
+  const operations: PlanOperation[] = []
+  for (const raw of list.slice(0, MAX_MODEL_OPERATIONS)) {
+    const item = raw as Record<string, unknown> | null
+    const kind = typeof item?.kind === 'string' ? item.kind : ''
+    if (!PLAN_KINDS.has(kind)) continue
+    const description = typeof item?.description === 'string' && item.description.trim() !== ''
+      ? item.description.trim()
+      : 'step'
+    if (kind === 'llm') {
+      const prompt = typeof item?.prompt === 'string' ? item.prompt.trim() : ''
+      if (prompt === '') continue
+      operations.push(operation({ kind: 'llm', description, prompt }))
+      continue
+    }
+    const waitMs = typeof item?.waitMs === 'number' && Number.isFinite(item.waitMs)
+      ? Math.min(10_000, Math.max(0, Math.round(item.waitMs)))
+      : 100
+    operations.push(operation({ kind: 'wait', description, waitMs }))
+  }
+  return operations.length === 0 ? undefined : { version: 1, objective: objective.trim(), operations }
+}

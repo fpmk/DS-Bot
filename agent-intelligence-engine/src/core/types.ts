@@ -1,6 +1,6 @@
 export type IntegrationMode = 'passive' | 'assisted' | 'managed'
 
-export type RouteClass = 'default' | 'fast' | 'economy' | 'reasoning' | 'vision'
+export type RouteClass = 'default' | 'fast' | 'economy' | 'reasoning' | 'vision' | 'decision'
 
 export type OperationCategory =
   | 'chat'

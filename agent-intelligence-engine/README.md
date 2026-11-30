@@ -30,8 +30,11 @@ Browser intelligence, visual recognition and autonomous UI testing are not imple
   classifies the first failure.
 - **Execution engine.** `aie_execute` turns an objective into a plan, routes each model call,
   verifies what code can verify, retries with a stronger route after a failure, enforces per-task
-  budgets and returns one structured report with per-step cost and failure class.
-- **Passive tools.** `aie_status`, `aie_route`, `aie_execute` and `aie_metrics` are available to agents. Nothing
+  budgets and returns one structured report with per-step cost and failure class. The plan comes
+  from the **decision route** when one is configured (one extra model call, `decision` class);
+  a malformed answer falls back to the deterministic plan, and only `llm` and `wait` steps are
+  accepted from the model — it never chooses a tool.
+- **Passive tools.** `aie_status`, `aie_dashboard`, `aie_route`, `aie_execute` and `aie_metrics` are available to agents. Nothing
   changes unless a tool is called or `apply: true` is requested.
 
 ## What it does not do
@@ -137,8 +140,9 @@ the engine routes to whatever DSH serves there. The `aie_config` tool remains fo
 | Tool | Use |
 | --- | --- |
 | `aie_status` | Mode, health, configured routes, open breakers, metrics summary |
+| `aie_dashboard` | Draw a read-only card in the chat: routes in effect, completed turns, route decisions, success rate, estimated cost, open breakers and the last routed turns |
 | `aie_route` | Classify and route one operation; `apply: true` with `agentId` applies the decision to a live agent between steps |
-| `aie_execute` | Plan, act, verify, recover and report one task; model calls go through the routed host stream |
+| `aie_execute` | Plan (decision route), act, verify, recover and report one task; model calls go through the routed host stream |
 | `aie_metrics` | Metrics and, with `taskId`, that task's budget report |
 
 ## Browser provider (opt-in)

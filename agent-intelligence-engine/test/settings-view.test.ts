@@ -26,6 +26,7 @@ test('the settings card carries the current configuration and asks for one submi
   assert.equal((byId.get('fastRoute') as { value?: string }).value, 'alpha/one')
   assert.equal((byId.get('reasoningRoute') as { value?: string }).value, 'beta/two')
   assert.equal((byId.get('visionRoute') as { value?: string }).value, '')
+  assert.equal((byId.get('decisionRoute') as { value?: string }).value, '')
   assert.equal((byId.get('maxCost') as { value?: number }).value, 0.25)
   assert.equal((byId.get('maxCalls') as { value?: number }).value, 40)
   assert.equal((byId.get('save') as { type?: string }).type, 'submit')
@@ -47,6 +48,8 @@ test('the payload tells the Bot how to render and how to map the answer', () => 
   const text = JSON.stringify(payload)
   assert.match(payload.instructions as string, /show_view/)
   assert.match(payload.instructions as string, /aie_config/)
+  // A card the user saved must outlive the process, not just the turn.
+  assert.match(payload.instructions as string, /persist: true/)
   assert.deepEqual((payload.show_view as { title: string }).title, 'Agent Intelligence Engine')
   const mapping = payload.mapping as Record<string, string>
   for (const key of ['mode', 'autoRoute', 'fastRoute', 'economyRoute', 'reasoningRoute', 'visionRoute', 'maxCost', 'maxCalls']) {

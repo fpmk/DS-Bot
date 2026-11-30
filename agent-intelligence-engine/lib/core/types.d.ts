@@ -1,5 +1,5 @@
 export type IntegrationMode = 'passive' | 'assisted' | 'managed';
-export type RouteClass = 'default' | 'fast' | 'economy' | 'reasoning' | 'vision';
+export type RouteClass = 'default' | 'fast' | 'economy' | 'reasoning' | 'vision' | 'decision';
 export type OperationCategory = 'chat' | 'extraction' | 'navigation' | 'browser' | 'dom' | 'vision' | 'planning' | 'debugging' | 'recovery' | 'verification' | 'testing' | 'unknown';
 export type Complexity = 'trivial' | 'simple' | 'moderate' | 'complex';
 export type LogLevel = 'silent' | 'error' | 'warn' | 'info' | 'debug';

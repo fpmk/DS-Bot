@@ -1,6 +1,9 @@
 export { apply, inject, name } from './dsh/plugin.ts';
-export { Config, engineConfigFromRow, GUI_FIELDS, readRowConfig, ROW_ID } from './dsh/config-schema.ts';
+export { Config, engineConfigFromRow, GUI_FIELDS, ROUTE_FIELDS, ROW_ID, readRowConfig, updateGuiChoices } from './dsh/config-schema.ts';
+export type { GuiChoices, GuiModelChoice, RouteField } from './dsh/config-schema.ts';
 export { createTools } from './dsh/tools.ts';
+export { buildDashboardView, dashboardPayload } from './settings/dashboard.ts';
+export type { DashboardInput } from './settings/dashboard.ts';
 export { AIE_PLUGIN_ID, AIE_TOOL_PREFIX, registerDsBotPlugin } from './ds-bot/adapter.ts';
 export { BROWSER_PROVIDER_ID, BROWSER_TOOL_PREFIX, browserProviderSpec, conditionFrom, registerBrowserProvider } from './ds-bot/browser.ts';
 export type { DsBotPluginDescriptorSpec, DsBotPluginsService } from './ds-bot/adapter.ts';

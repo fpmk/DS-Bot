@@ -14,7 +14,8 @@ import { ModelRouter } from './router/router.ts'
 import type { RouteOptions } from './router/router.ts'
 import { ExecutionEngine } from './execution/index.ts'
 import type { ConfigStore } from '../config/index.ts'
-import type { ExecutionHost, ExecutionOptions, ExecutionReport } from './execution/index.ts'
+import type { ExecutionHost, ExecutionOptions, ExecutionPlan, ExecutionReport } from './execution/index.ts'
+import { buildExecutionPlanPrompt, parseExecutionPlan } from './execution/planner.ts'
 import type {
   AttemptRecord,
   Classification,
@@ -226,6 +227,24 @@ export class AgentIntelligence {
     this.host = { ...this.host, ...host }
   }
 
+  /**
+   * Plan with the decision route when the host can call a model, then run the plan: the
+   * plan itself is data, so a bad answer simply falls back to the deterministic plan.
+   */
+  private async planExecution(objective: string, taskId: string): Promise<ExecutionPlan | undefined> {
+    const complete = this.host.complete
+    if (complete === undefined) return undefined
+    const decision = this.route({ text: objective.slice(0, 500), routeClass: 'decision' })
+    if (decision.route === null) return undefined
+    try {
+      const answer = await complete({ prompt: buildExecutionPlanPrompt(objective), route: decision.route, taskId })
+      return parseExecutionPlan(answer.text, objective)
+    } catch (error) {
+      this.health.noteError(error)
+      return undefined
+    }
+  }
+
   /** Run one plan: route operations, verify what code can verify, recover, report. */
   async execute(options: ExecutionOptions): Promise<ExecutionReport> {
     const engine = new ExecutionEngine({
@@ -235,7 +254,8 @@ export class AgentIntelligence {
       rates: this.rates,
       host: this.host,
     })
-    return engine.run(options)
+    const plan = options.plan ?? await this.planExecution(options.objective, options.taskId ?? 'aie-plan')
+    return engine.run({ ...options, ...(plan === undefined ? {} : { plan }) })
   }
 
   /** Re-discover models after the host reports a catalog change. */
