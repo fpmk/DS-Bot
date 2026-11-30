@@ -13,6 +13,7 @@ import { ConfigStore, configPathFor } from '../config/index.ts'
 import { createFileConfigIo, dshHome } from './config-file.ts'
 import type { DshContext, ToolsService } from './context.ts'
 import { createTools } from './tools.ts'
+import { normalizeToolSchemas } from './tool-schema.ts'
 
 export const name = 'agent-intelligence-engine'
 export const inject = ['tools']
@@ -139,6 +140,38 @@ export function apply(ctx: DshContext, rawConfig: unknown = {}): void {
       }
     }
   }, 'aie:tools')
+
+  // DSH's own tools can carry declarations a strict provider refuses (Gemini rejects a ref
+  // loop through required fields, which the computer-use tool has). A plugin cannot change
+  // those tools, so their declaration is normalized once, on the way out.
+  ctx.effect(() => {
+    const service = ctx.get('llm') as { stream?: (options: Record<string, unknown>) => unknown } | undefined
+    const stream = service?.stream
+    if (typeof stream !== 'function' || typeof ctx.on !== 'function') return undefined
+    const owner = service as { stream: (options: Record<string, unknown>) => unknown }
+    const rewritten = new WeakSet<object>()
+    const handle = (...args: unknown[]): unknown => {
+      const [rawOptions, rawNext] = args
+      const next = typeof rawNext === 'function' ? rawNext as () => unknown : () => undefined
+      try {
+        if (typeof rawOptions !== 'object' || rawOptions === null) return next()
+        const options = rawOptions as Record<string, unknown>
+        if (rewritten.has(options)) return next()
+        const tools = options.tools
+        if (!Array.isArray(tools) || tools.length === 0) return next()
+        const normalized = normalizeToolSchemas(tools)
+        if (normalized === undefined) return next()
+        const patched: Record<string, unknown> = { ...options, tools: normalized.tools }
+        rewritten.add(patched)
+        return stream.call(owner, patched)
+      } catch (error) {
+        logger.warn('aie: normalizing tool declarations failed:', describeError(error))
+        return next()
+      }
+    }
+    const off = ctx.on('llm/stream', handle)
+    return typeof off === 'function' ? () => { (off as () => void)() } : undefined
+  }, 'aie:tool-schemas')
 
   // Every attachment is guarded: an exception inside an inject callback would otherwise
   // fail the host's boot, which is exactly what the engine promises never to do.

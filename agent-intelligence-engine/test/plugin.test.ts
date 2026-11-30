@@ -9,6 +9,7 @@ interface Harness {
   removed: string[]
   disposers: Array<() => void>
   injectors: Array<{ deps: string[]; callback: (ctx: unknown) => void }>
+  events: Map<string, Array<(...args: unknown[]) => unknown>>
 }
 
 function harness(withTools = true): Harness {
@@ -20,7 +21,14 @@ function harness(withTools = true): Harness {
   const removed: string[] = []
   const disposers: Array<() => void> = []
   const injectors: Harness['injectors'] = []
+  const events = new Map<string, Array<(...args: unknown[]) => unknown>>()
   const ctx: Record<string, unknown> = {
+    on: (event: string, listener: (...args: unknown[]) => unknown) => {
+      const list = events.get(event) ?? []
+      list.push(listener)
+      events.set(event, list)
+      return () => {}
+    },
     get: (name: string) => services.get(name),
     provide: (name: string, value: unknown) => services.set(name, value),
     effect: (callback: () => (() => void) | void) => {
@@ -42,7 +50,7 @@ function harness(withTools = true): Harness {
       },
     })
   }
-  return { ctx, services, tools, removed, disposers, injectors }
+  return { ctx, services, tools, removed, disposers, injectors, events }
 }
 
 const llm = {
@@ -211,4 +219,31 @@ test('the dsBotPlugins injector attaches and detaches the row', () => {
   assert.equal(engine.status().health.capabilities.dsBot, true)
   for (const dispose of h.disposers.reverse()) dispose()
   assert.equal(disposed, true)
+})
+
+test('a tool declaration a strict provider would refuse is normalized on the way out', () => {
+  const h = harness()
+  const streamed: Array<Record<string, unknown>> = []
+  h.services.set('llm', { stream: (options: Record<string, unknown>) => { streamed.push(options); return 'streamed' } })
+  apply(h.ctx, {})
+  const handler = h.events.get('llm/stream')?.[0]
+  assert.equal(typeof handler, 'function', 'the plugin watches requests')
+
+  const recursive = {
+    type: 'object',
+    properties: { argument: { $ref: '#/$defs/value' } },
+    $defs: { value: { anyOf: [{ type: 'string' }, { type: 'object', additionalProperties: { $ref: '#/$defs/value' } }] } },
+  }
+  let nextCalled = false
+  const result = handler!({ provider: 'legwork-gemini', model: 'gemini', tools: [{ name: 'cua_desktop', parameters: recursive }] }, () => { nextCalled = true; return 'next' })
+  assert.equal(result, 'streamed', 'the request is re-issued with the declaration fixed')
+  assert.equal(nextCalled, false)
+  const text = JSON.stringify(streamed[0]?.tools)
+  assert.equal(text.includes('$ref'), false, 'and no ref reaches the provider')
+
+  // A declaration that needs nothing keeps the request untouched.
+  nextCalled = false
+  const clean = { provider: 'legwork', model: 'deepseek', tools: [{ name: 'plain', parameters: { type: 'object' } }] }
+  assert.equal(handler!(clean, () => { nextCalled = true; return 'next' }), 'next')
+  assert.equal(nextCalled, true)
 })

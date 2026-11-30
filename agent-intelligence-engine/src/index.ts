@@ -4,6 +4,7 @@ export { Config, engineConfigFromRow, GUI_FIELDS, ROUTE_FIELDS, ROW_ID, readRowC
 export type { GuiChoices, GuiModelChoice, RouteField } from './dsh/config-schema.ts'
 export { createTools } from './dsh/tools.ts'
 export { buildDashboardView, dashboardPayload } from './settings/dashboard.ts'
+export { normalizeToolSchemas, providerSafeSchema } from './dsh/tool-schema.ts'
 export type { DashboardInput } from './settings/dashboard.ts'
 export { AIE_PLUGIN_ID, AIE_TOOL_PREFIX, registerDsBotPlugin } from './ds-bot/adapter.ts'
 export { BROWSER_PROVIDER_ID, BROWSER_TOOL_PREFIX, browserProviderSpec, conditionFrom, registerBrowserProvider } from './ds-bot/browser.ts'

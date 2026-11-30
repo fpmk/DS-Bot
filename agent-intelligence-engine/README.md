@@ -34,6 +34,12 @@ Browser intelligence, visual recognition and autonomous UI testing are not imple
   from the **decision route** when one is configured (one extra model call, `decision` class);
   a malformed answer falls back to the deterministic plan, and only `llm` and `wait` steps are
   accepted from the model — it never chooses a tool.
+- **Provider-compatible tool declarations.** DSH's own tools may carry JSON Schema that a
+  strict provider refuses (Gemini rejects a `$ref` loop through required fields, which the
+  computer-use tool's recursive argument has). The plugin normalizes declarations at the
+  request boundary — definitions inlined, a cycle sent as "any value", `const` as a
+  one-value `enum` — and only re-issues a request that actually changed. This is a plugin
+  concern on purpose: DSH and DS Bot stay unpatched.
 - **Passive tools.** `aie_status`, `aie_dashboard`, `aie_route`, `aie_execute` and `aie_metrics` are available to agents. Nothing
   changes unless a tool is called or `apply: true` is requested.
 

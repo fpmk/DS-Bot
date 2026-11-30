@@ -11,6 +11,7 @@ import { createModelCall } from "./model-call.js";
 import { ConfigStore, configPathFor } from "../config/index.js";
 import { createFileConfigIo, dshHome } from "./config-file.js";
 import { createTools } from "./tools.js";
+import { normalizeToolSchemas } from "./tool-schema.js";
 export const name = 'agent-intelligence-engine';
 export const inject = ['tools'];
 const SERVICE_NAME = 'agentIntelligence';
@@ -137,6 +138,43 @@ export function apply(ctx, rawConfig = {}) {
             }
         };
     }, 'aie:tools');
+    // DSH's own tools can carry declarations a strict provider refuses (Gemini rejects a ref
+    // loop through required fields, which the computer-use tool has). A plugin cannot change
+    // those tools, so their declaration is normalized once, on the way out.
+    ctx.effect(() => {
+        const service = ctx.get('llm');
+        const stream = service?.stream;
+        if (typeof stream !== 'function' || typeof ctx.on !== 'function')
+            return undefined;
+        const owner = service;
+        const rewritten = new WeakSet();
+        const handle = (...args) => {
+            const [rawOptions, rawNext] = args;
+            const next = typeof rawNext === 'function' ? rawNext : () => undefined;
+            try {
+                if (typeof rawOptions !== 'object' || rawOptions === null)
+                    return next();
+                const options = rawOptions;
+                if (rewritten.has(options))
+                    return next();
+                const tools = options.tools;
+                if (!Array.isArray(tools) || tools.length === 0)
+                    return next();
+                const normalized = normalizeToolSchemas(tools);
+                if (normalized === undefined)
+                    return next();
+                const patched = { ...options, tools: normalized.tools };
+                rewritten.add(patched);
+                return stream.call(owner, patched);
+            }
+            catch (error) {
+                logger.warn('aie: normalizing tool declarations failed:', describeError(error));
+                return next();
+            }
+        };
+        const off = ctx.on('llm/stream', handle);
+        return typeof off === 'function' ? () => { off(); } : undefined;
+    }, 'aie:tool-schemas');
     // Every attachment is guarded: an exception inside an inject callback would otherwise
     // fail the host's boot, which is exactly what the engine promises never to do.
     const toolsForRouting = tools;
