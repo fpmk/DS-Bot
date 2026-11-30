@@ -1,10 +1,12 @@
 import { performAction } from "../browser/actions.js";
 import { locateWithVision } from "../browser/hybrid.js";
-import { conditionFromJson, targetFromJson } from "../browser/conditions.js";
+import { conditionFromJson, measureSpecFromJson, targetFromJson } from "../browser/conditions.js";
+import { flowFromJson, runFlow } from "../browser/flow.js";
+import { collectDiagnostics, evaluateMeasurements } from "../browser/measure.js";
 import { openPlaywrightSession } from "../browser/playwright.js";
 import { accessibleSummary } from "../browser/resolve.js";
 import { runUiTest } from "../testing/ui.js";
-import { verifyCondition } from "../browser/verify.js";
+import { checkCondition, verifyCondition } from "../browser/verify.js";
 export const BROWSER_PROVIDER_ID = 'aie:browser';
 export const BROWSER_TOOL_PREFIX = 'aie_browser_';
 function textArg(args, key) {
@@ -133,39 +135,101 @@ export function createBrowserTools(vision) {
         },
         {
             name: 'aie_browser_test',
-            description: 'Run a planned UI test in this browser: navigate, verify each declared condition in code, capture evidence and classify the first failure.',
+            description: 'Run a planned UI test in this browser: optionally one declarative flow (open, act, wait, assert, shot, viewport), then verify each check in code, read the measurements each check declares, capture evidence and classify the first failure.',
             parameters: {
-                objective: { type: 'string', required: true, description: 'What the test proves.' },
+                objective: { type: 'string', description: 'What the test proves. Defaults to a flow description when steps are given.' },
                 baseUrl: { type: 'string', description: 'Open this URL before the checks.' },
-                checks: { type: 'array', required: true, items: { type: 'json' }, description: 'Checks to verify: {description, condition:{kind:"url"|"text"|"element",...}, timeoutMs?}.' },
+                steps: {
+                    type: 'array',
+                    items: { type: 'json' },
+                    description: 'One flow executed in the same call, in order: {op:"open",url} | {op:"act",action:"click"|"type"|"press"|"scroll",target?,text?,key?,dy?,submit?} | {op:"wait",condition,timeoutMs?} | {op:"assert",condition,measurements?,timeoutMs?} | {op:"shot",fullPage?} | {op:"viewport",width,height}.',
+                },
+                checks: {
+                    type: 'array',
+                    items: { type: 'json' },
+                    description: 'Checks to verify: {description, condition:{kind:"url"|"text"|"element"|"attribute"|"style"|"geometry"|"equal"|"scroll"|"measure"|"console",...}, measurements?:[{measure:"geometry"|"equal"|"scroll"|"style"|"attributes"|"count"|"duration",...}], timeoutMs?}. Measurements are returned as numbers.',
+                },
                 evidence: { type: 'boolean', description: 'Capture a screenshot per check (default true).' },
             },
             needsBrowser: true,
             execute: async (args, env) => {
-                const objective = textArg(args, 'objective');
+                const declaredSteps = args.steps === undefined ? undefined : flowFromJson(args.steps);
+                if (args.steps !== undefined && declaredSteps === undefined) {
+                    return JSON.stringify({ ok: false, error: 'steps are not a supported flow: each step needs a known op and its fields' });
+                }
+                const objective = textArg(args, 'objective')
+                    ?? (declaredSteps === undefined ? undefined : 'declared flow');
                 if (objective === undefined)
                     return JSON.stringify({ ok: false, error: 'objective is required' });
+                const problems = [];
                 const checks = Array.isArray(args.checks)
                     ? args.checks.flatMap(entry => {
                         const item = entry;
                         const condition = conditionFrom(item.condition);
-                        if (condition === undefined)
+                        if (condition === undefined) {
+                            problems.push(`a check has no supported condition: ${JSON.stringify(item.condition)}`);
                             return [];
+                        }
+                        const declared = Array.isArray(item.measurements) ? item.measurements : [];
+                        const measurements = declared.flatMap(candidate => {
+                            const spec = measureSpecFromJson(candidate);
+                            return spec === undefined ? [] : [spec];
+                        });
+                        if (declared.length !== measurements.length) {
+                            problems.push(`a check declares a measurement that is not supported: ${JSON.stringify(declared)}`);
+                            return [];
+                        }
                         return [{
                                 description: typeof item.description === 'string' ? item.description : 'check',
                                 condition,
+                                measurements,
                                 ...(numberArg(item, 'timeoutMs') === undefined ? {} : { timeoutMs: numberArg(item, 'timeoutMs') }),
                             }];
                     })
                     : [];
-                const report = await runUiTest({
-                    objective,
-                    driver: env.session,
-                    ...(textArg(args, 'baseUrl') === undefined ? {} : { baseUrl: textArg(args, 'baseUrl') }),
-                    checks,
-                    evidence: args.evidence !== false,
+                const baseUrl = textArg(args, 'baseUrl');
+                const wantsReport = checks.length > 0 || baseUrl !== undefined;
+                const flow = declaredSteps === undefined ? undefined : await runFlow(env.session, declaredSteps);
+                // Numbers are read before the checks: the checks may poll for seconds, and the
+                // geometry a flow just produced is what the numbers are evidence of.
+                const measured = [];
+                for (const check of checks) {
+                    if (check.measurements.length === 0)
+                        continue;
+                    measured.push({
+                        check: check.description,
+                        results: await evaluateMeasurements(env.session, check.measurements, {
+                            check: condition => checkCondition(env.session, condition),
+                        }),
+                    });
+                }
+                const report = wantsReport
+                    ? await runUiTest({
+                        objective,
+                        driver: env.session,
+                        ...(baseUrl === undefined ? {} : { baseUrl }),
+                        checks: checks.map(check => ({
+                            description: check.description,
+                            condition: check.condition,
+                            ...(check.timeoutMs === undefined ? {} : { timeoutMs: check.timeoutMs }),
+                        })),
+                        evidence: args.evidence !== false,
+                    })
+                    : undefined;
+                const diagnostics = await collectDiagnostics(env.session);
+                const measurementsOk = measured.every(entry => entry.results.every(result => result.ok));
+                const ok = problems.length === 0
+                    && (flow === undefined || flow.ok)
+                    && (report === undefined || report.ok)
+                    && measurementsOk;
+                return JSON.stringify({
+                    ...(report === undefined ? { objective } : report),
+                    ok,
+                    ...(problems.length === 0 ? {} : { problems }),
+                    ...(flow === undefined ? {} : { flow }),
+                    ...(measured.length === 0 ? {} : { measurements: measured }),
+                    diagnostics,
                 });
-                return JSON.stringify(report);
             },
         },
         {

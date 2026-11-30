@@ -1,3 +1,5 @@
+import type { TaskAccounting } from '../core/types.ts'
+
 export type TestFailureClass = 'application' | 'network' | 'environment' | 'infrastructure' | 'uncertain'
 
 export interface TestStepOutcome {
@@ -30,9 +32,16 @@ export interface TestReport {
   ok: boolean
   startedAt: string
   finishedAt: string
+  /** Wall-clock milliseconds for the whole run. */
   durationMs: number
   steps: TestStepResult[]
   /** Why the run failed, when it did: defect, network, environment or uncertain. */
   classification?: TestFailureClass
   evidenceCount: number
+  /**
+   * What the run spent in model calls: wall time, call count and the route of each call.
+   * A test that made no model call reports zero calls, which is a measurable statement
+   * and not a missing number.
+   */
+  accounting?: TaskAccounting
 }

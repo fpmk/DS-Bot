@@ -64,6 +64,33 @@ export interface Usage {
     cachedInputTokens?: number;
     outputTokens?: number;
 }
+/**
+ * One model call the plugin makes for itself, named by what it is for. The class is
+ * fixed per purpose so an internal call never rides the turn's route: a long turn is
+ * routed once at its boundary, and everything the plugin does inside it runs on the
+ * class its own purpose deserves.
+ */
+export type InternalCallPurpose = 'ui-test-plan' | 'vision-locate' | 'vision-analyze' | 'vision-recheck' | 'execution-step' | 'cheap-retry';
+/** One routed model call, as accounting records it. */
+export interface ModelCallRecord {
+    /** The plan step or internal purpose this call served. */
+    step: string;
+    route: RouteTarget;
+    routeClass?: RouteClass;
+    durationMs: number;
+}
+/**
+ * What one task actually spent, in the units a person can check: wall time, the number
+ * of model calls, and the route each of those calls used. A report without these cannot
+ * answer "what did this QA run cost".
+ */
+export interface TaskAccounting {
+    taskId: string;
+    /** Wall-clock milliseconds from the first call to the last one. */
+    wallMs: number;
+    modelCalls: number;
+    routes: ModelCallRecord[];
+}
 /** A configurable price list entry. Prices are per million tokens in `currency`. */
 export interface PricingCard {
     provider: string;

@@ -23,8 +23,14 @@ export interface TestPlan {
   source: 'model' | 'template'
 }
 
+/**
+ * The class UI-test planning runs on. Planning a test is an internal call made inside a
+ * turn, so it never inherits the turn's route; `economy` is only for cheap retries.
+ */
+export const TEST_PLAN_ROUTE_CLASS = 'fast' as const
+
 export interface PlannerComplete {
-  (request: { prompt: string }): Promise<{ text: string }>
+  (request: { prompt: string; routeClass?: typeof TEST_PLAN_ROUTE_CLASS }): Promise<{ text: string }>
 }
 
 const ACTIONS = new Set<TestPlanAction>(['goto', 'click', 'type', 'press', 'expect'])
@@ -118,6 +124,7 @@ export async function planTest(options: {
   }
   try {
     const answer = await options.complete({
+      routeClass: TEST_PLAN_ROUTE_CLASS,
       prompt: buildTestPlanPrompt({
         objective: options.objective,
         ...(options.baseUrl === undefined ? {} : { baseUrl: options.baseUrl }),

@@ -1,4 +1,13 @@
 const INTERACTIONS = new Set(['click', 'type', 'hover', 'scroll', 'none']);
+/**
+ * The class each internal vision call runs on, whatever the turn was routed to. It is
+ * exported so callers and tests share one mapping instead of repeating the literals.
+ */
+export const VISION_ROUTE_CLASS = Object.freeze({
+    'locate': 'fast',
+    'analyze': 'fast',
+    'recheck': 'economy',
+});
 function clamp(value, min, max) {
     return Math.min(max, Math.max(min, value));
 }
@@ -101,9 +110,14 @@ export function parseVisionResponse(text, viewport, minConfidence = 0.4) {
  */
 export async function analyzeScreenshot(options) {
     const minConfidence = options.minConfidence ?? 0.4;
+    const purpose = options.purpose ?? 'locate';
     const prompt = buildVisionPrompt(options.request, { minConfidence });
     try {
-        const answer = await options.complete({ prompt, image: options.request.image });
+        const answer = await options.complete({
+            prompt,
+            image: options.request.image,
+            routeClass: VISION_ROUTE_CLASS[purpose],
+        });
         const parsed = parseVisionResponse(answer.text, options.request.viewport, minConfidence);
         return {
             targets: parsed.targets,

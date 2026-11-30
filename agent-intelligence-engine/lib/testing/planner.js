@@ -1,5 +1,10 @@
 import { conditionFromJson, targetFromJson } from "../browser/conditions.js";
 import { extractJson } from "../vision/analyze.js";
+/**
+ * The class UI-test planning runs on. Planning a test is an internal call made inside a
+ * turn, so it never inherits the turn's route; `economy` is only for cheap retries.
+ */
+export const TEST_PLAN_ROUTE_CLASS = 'fast';
 const ACTIONS = new Set(['goto', 'click', 'type', 'press', 'expect']);
 export function buildTestPlanPrompt(options) {
     return [
@@ -86,6 +91,7 @@ export async function planTest(options) {
     }
     try {
         const answer = await options.complete({
+            routeClass: TEST_PLAN_ROUTE_CLASS,
             prompt: buildTestPlanPrompt({
                 objective: options.objective,
                 ...(options.baseUrl === undefined ? {} : { baseUrl: options.baseUrl }),

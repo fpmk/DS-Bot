@@ -10,7 +10,7 @@ import { ModelRouter } from './router/router.ts';
 import type { RouteOptions } from './router/router.ts';
 import type { ConfigStore } from '../config/index.ts';
 import type { ExecutionHost, ExecutionOptions, ExecutionReport } from './execution/index.ts';
-import type { AttemptRecord, Classification, EngineHealth, IntegrationMode, MetricsSummary, Operation, OperationCategory, RouteClass, RouteDecision, RouteTarget, Usage } from './types.ts';
+import type { AttemptRecord, Classification, EngineHealth, IntegrationMode, InternalCallPurpose, MetricsSummary, Operation, OperationCategory, RouteClass, RouteDecision, RouteTarget, TaskAccounting, Usage } from './types.ts';
 export interface ModelSelectable {
     model?: {
         select(selection: {
@@ -51,6 +51,25 @@ export interface BudgetReport {
     maxLlmCallsPerTask?: number;
     exhausted: boolean;
 }
+/**
+ * Route classes the plugin uses for the model calls it makes for itself.
+ *
+ * A turn is routed once, at its boundary. Everything the plugin does *inside* a turn is
+ * not the turn: UI-test planning, vision locating and every execution step are internal
+ * calls, and they run on these classes whatever the turn's route happens to be. Planning
+ * a user-visible turn (`decision`/`reasoning`) is the one thing that keeps its route.
+ */
+export declare const INTERNAL_ROUTE_CLASS: Readonly<Record<InternalCallPurpose, RouteClass>>;
+/** The purposes that belong to a turn rather than to an internal call. */
+export type TurnLevelPurpose = 'decision' | 'reasoning';
+/**
+ * Fold an execution report into the accounting a report needs: wall time, model calls,
+ * and the route each call used. The report already carries the per-step data; this is the
+ * one shape a user can check without reading the steps.
+ */
+export declare function accountingOf(report: ExecutionReport): TaskAccounting;
+/** The same accounting, built from the ledger's attempt records for one task. */
+export declare function accountingFromAttempts(taskId: string, attempts: AttemptRecord[]): TaskAccounting;
 export declare class AgentIntelligence {
     private current;
     readonly metrics: MetricsStore;
@@ -86,6 +105,21 @@ export declare class AgentIntelligence {
      * plan itself is data, so a bad answer simply falls back to the deterministic plan.
      */
     private planExecution;
+    /**
+     * Route one model call the plugin makes for itself.
+     *
+     * The turn's route is irrelevant here: a QA plan step, a vision locate or an execution
+     * step runs on the class `INTERNAL_ROUTE_CLASS` names, so a long turn cannot make its
+     * own sub-calls expensive, and an internal failure escalates inside its own class
+     * instead of dragging the turn with it.
+     */
+    routeInternal(purpose: InternalCallPurpose, operation?: Operation): RouteDecision;
+    /**
+     * The router the execution engine sees. Every step it runs is an internal call, so its
+     * route is forced to `fast`, and its failure path retries on `economy` — a cheap retry,
+     * not another strong turn.
+     */
+    private internalRouter;
     /** Run one plan: route operations, verify what code can verify, recover, report. */
     execute(options: ExecutionOptions): Promise<ExecutionReport>;
     /** Re-discover models after the host reports a catalog change. */
@@ -110,6 +144,8 @@ export declare class AgentIntelligence {
         health: EngineHealth;
         models: AieConfig['models'];
         derived: DerivedRoutes;
+        /** Distinct `provider/model` routes the configuration names, even before discovery. */
+        routesConfigured: RouteTarget[];
         breakers: ReturnType<ModelRouter['openBreakers']>;
         metrics: MetricsSummary;
     };

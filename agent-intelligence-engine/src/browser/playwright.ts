@@ -1,5 +1,15 @@
 import { chromium } from 'playwright-core'
-import type { BrowserDriver, ElementRecord, Screenshot, Snapshot, Target } from './types.ts'
+import { resolveTarget } from './resolve.ts'
+import type {
+  BrowserDriver,
+  ElementRecord,
+  Measurement,
+  MeasureSpec,
+  RunDiagnostics,
+  Screenshot,
+  Snapshot,
+  Target,
+} from './types.ts'
 
 export interface PlaywrightSession extends BrowserDriver {
   goto(url: string): Promise<void>
@@ -19,6 +29,95 @@ export interface PlaywrightOpenOptions {
 interface RawElement extends ElementRecord {
   selector: string
 }
+
+
+/**
+ * The measurement script is fixed: the spec travels as a JSON payload and never becomes
+ * code, so a declared measurement cannot run anything the whitelists did not allow.
+ */
+const MEASURE_SCRIPT = `(payload) => {
+  const round = value => Math.round(value * 100) / 100
+  const box = el => { const rect = el.getBoundingClientRect(); return { x: round(rect.x), y: round(rect.y), width: round(rect.width), height: round(rect.height) } }
+  const find = selector => selector === null ? null : document.querySelector(selector)
+  const missing = { ok: false, detail: 'the element was not found on the page', values: {} }
+  const roleOf = el => el.getAttribute('role') || ({ BUTTON: 'button', A: 'link', SELECT: 'combobox', TEXTAREA: 'textbox', SUMMARY: 'button' }[el.tagName] || 'generic')
+  const labelsOf = el => {
+    const labelled = el.getAttribute('aria-labelledby')
+    if (labelled) {
+      const parts = labelled.split(/\\s+/).map(id => document.getElementById(id)).filter(Boolean).map(node => (node.textContent || '').trim()).filter(Boolean)
+      if (parts.length) return parts.join(' | ')
+    }
+    if (el.labels && el.labels.length) return Array.from(el.labels).map(node => (node.textContent || '').trim()).filter(Boolean).join(' | ')
+    return el.getAttribute('aria-label') || ''
+  }
+  if (payload.op === 'geometry') {
+    const el = find(payload.selector)
+    if (!el) return missing
+    const rect = box(el)
+    if (payload.of === 'width') return { ok: true, detail: 'width is ' + rect.width + ' px', values: { width: rect.width } }
+    if (payload.of === 'height') return { ok: true, detail: 'height is ' + rect.height + ' px', values: { height: rect.height } }
+    return { ok: true, detail: 'box is ' + rect.width + ' x ' + rect.height + ' px', values: { width: rect.width, height: rect.height, x: rect.x, y: rect.y, area: round(rect.width * rect.height) } }
+  }
+  if (payload.op === 'equal') {
+    const boxes = payload.selectors.map(selector => { const el = find(selector); return el ? box(el) : null })
+    if (boxes.some(item => item === null)) return missing
+    const sizes = boxes.map(item => item[payload.property])
+    let maxDelta = 0
+    for (let i = 0; i < sizes.length; i += 1) for (let j = i + 1; j < sizes.length; j += 1) maxDelta = Math.max(maxDelta, Math.abs(sizes[i] - sizes[j]))
+    const tolerance = payload.tolerance
+    return {
+      ok: maxDelta <= tolerance,
+      detail: payload.property + ' across ' + sizes.length + ' elements: delta ' + round(maxDelta) + ' px (max ' + tolerance + ' px)',
+      values: { maxDelta: round(maxDelta), tolerance, count: sizes.length },
+    }
+  }
+  if (payload.op === 'square') {
+    const el = find(payload.selector)
+    if (!el) return missing
+    const rect = box(el)
+    const delta = Math.abs(rect.height - rect.width)
+    return {
+      ok: delta <= payload.tolerance,
+      detail: 'height ' + rect.height + ' vs width ' + rect.width + ' (delta ' + round(delta) + ' px, max ' + payload.tolerance + ' px)',
+      values: { width: rect.width, height: rect.height, delta: round(delta), tolerance: payload.tolerance },
+    }
+  }
+  if (payload.op === 'scroll') {
+    const el = payload.selector === null ? document.documentElement : find(payload.selector)
+    if (!el) return missing
+    const deltaX = round(el.scrollWidth - el.clientWidth)
+    const deltaY = round(el.scrollHeight - el.clientHeight)
+    const overflowX = deltaX > 0.5
+    const overflowY = deltaY > 0.5
+    return {
+      ok: payload.axis === 'x' ? !overflowX : payload.axis === 'y' ? !overflowY : (!overflowX && !overflowY),
+      detail: 'scrollWidth ' + el.scrollWidth + ' vs clientWidth ' + el.clientWidth + ' (delta ' + deltaX + ' px), scrollHeight ' + el.scrollHeight + ' vs clientHeight ' + el.clientHeight + ' (delta ' + deltaY + ' px)',
+      values: { scrollWidth: el.scrollWidth, clientWidth: el.clientWidth, deltaX, scrollHeight: el.scrollHeight, clientHeight: el.clientHeight, deltaY },
+    }
+  }
+  if (payload.op === 'style') {
+    const el = find(payload.selector)
+    if (!el) return missing
+    const style = getComputedStyle(el)
+    const values = {}
+    for (const property of payload.properties) values[property] = style.getPropertyValue(property).trim()
+    return { ok: true, detail: payload.properties.map(property => property + '=' + JSON.stringify(values[property])).join(', '), values }
+  }
+  if (payload.op === 'attributes') {
+    const el = find(payload.selector)
+    if (!el) return missing
+    const values = {}
+    for (const name of payload.names) {
+      if (name === 'labels') values[name] = labelsOf(el)
+      else if (name === 'role') values[name] = roleOf(el)
+      else values[name] = el.getAttribute(name)
+    }
+    return { ok: true, detail: payload.names.map(name => name + '=' + JSON.stringify(values[name])).join(', '), values }
+  }
+  return { ok: false, detail: 'unsupported measurement: ' + payload.op, values: {} }
+}`
+
+const DIAGNOSTICS_CAP = 300
 
 const SNAPSHOT_SCRIPT = `(() => {
   const seen = []
@@ -104,6 +203,42 @@ export async function openPlaywrightSession(options: PlaywrightOpenOptions): Pro
   const selectors = new Map<string, string>()
   let page = context.pages()[0] ?? await context.newPage()
 
+  // What the page reports while the checks run. One record per event, capped, so a page
+  // that logs in a loop cannot grow the run's memory without bound.
+  const capture: RunDiagnostics = { console: [], pageErrors: [], failedRequests: [] }
+  const attached = new WeakSet<object>()
+  const cap = <T>(list: T[]): void => { if (list.length > DIAGNOSTICS_CAP) list.splice(0, list.length - DIAGNOSTICS_CAP) }
+  const attach = (target: typeof page): void => {
+    if (attached.has(target)) return
+    attached.add(target)
+    target.on('console', message => {
+      const location = message.location()
+      capture.console.push({
+        level: String(message.type()),
+        text: message.text().slice(0, 2_000),
+        at: Date.now(),
+        ...(typeof location?.url === 'string' && location.url !== '' ? { url: location.url } : {}),
+      })
+      cap(capture.console)
+    })
+    target.on('pageerror', error => {
+      capture.pageErrors.push({ message: String(error).slice(0, 2_000), at: Date.now() })
+      cap(capture.pageErrors)
+    })
+    target.on('requestfailed', request => {
+      const failure = request.failure()
+      capture.failedRequests.push({
+        url: request.url(),
+        method: request.method(),
+        failure: failure?.errorText ?? 'failed',
+        at: Date.now(),
+      })
+      cap(capture.failedRequests)
+    })
+  }
+  for (const existing of context.pages()) attach(existing)
+  context.on('page', entry => attach(entry))
+
   const current = (): typeof page => {
     const pages = context.pages()
     if (pages.length > 0) page = pages[pages.length - 1] as typeof page
@@ -164,6 +299,69 @@ export async function openPlaywrightSession(options: PlaywrightOpenOptions): Pro
     },
     async evaluateText(): Promise<string> {
       return await current().evaluate(`document.body ? document.body.innerText || '' : ''`) as string
+    },
+    async measure(spec: MeasureSpec): Promise<Measurement> {
+      if (spec.measure === 'count' || spec.measure === 'duration') {
+        return { measure: spec.measure, ok: false, detail: 'the driver does not evaluate this measurement', values: {} }
+      }
+      // Resolving a target is the snapshot's job: a ref, a role and name, or text all come
+      // out of one snapshot, and that same snapshot carries the selector for the page.
+      const snapshot = await session.snapshot()
+      const selectorOf = (target: Target): { selector?: string; reason?: string } => {
+        const resolution = resolveTarget(snapshot, target)
+        if (resolution.found === undefined) return { reason: resolution.reason }
+        const selector = selectors.get(resolution.found.ref)
+        return selector === undefined ? { reason: `no selector is known for ${resolution.found.ref}` } : { selector }
+      }
+      const unmeasured = (reason: string): Measurement => ({ measure: spec.measure, ok: false, detail: reason, values: {} })
+      let payload: Record<string, unknown>
+      if (spec.measure === 'geometry' || spec.measure === 'style' || spec.measure === 'attributes') {
+        const found = selectorOf(spec.target)
+        if (found.selector === undefined) return unmeasured(found.reason ?? 'the target could not be resolved')
+        payload = { op: spec.measure, selector: found.selector }
+        if (spec.measure === 'geometry') payload.of = spec.of ?? 'box'
+        if (spec.measure === 'style') payload.properties = spec.properties ?? []
+        if (spec.measure === 'attributes') payload.names = spec.names ?? []
+      } else if (spec.measure === 'square') {
+        const found = selectorOf(spec.target)
+        if (found.selector === undefined) return unmeasured(found.reason ?? 'the target could not be resolved')
+        payload = { op: 'square', selector: found.selector, tolerance: spec.tolerance ?? 0.5 }
+      } else if (spec.measure === 'equal') {
+        const found = spec.targets.map(selectorOf)
+        const missing = found.find(entry => entry.selector === undefined)
+        if (missing !== undefined) return unmeasured(missing.reason ?? 'a target could not be resolved')
+        payload = {
+          op: 'equal',
+          selectors: found.map(entry => entry.selector),
+          property: spec.property,
+          tolerance: spec.tolerance ?? 0.5,
+        }
+      } else {
+        const found = spec.target === undefined ? undefined : selectorOf(spec.target)
+        if (found !== undefined && found.selector === undefined) return unmeasured(found.reason ?? 'the target could not be resolved')
+        payload = { op: 'scroll', selector: found?.selector ?? null, axis: spec.axis ?? 'both' }
+      }
+      const raw = await current().evaluate(MEASURE_SCRIPT, payload) as {
+        ok?: boolean
+        detail?: string
+        values?: Record<string, number | string | null>
+      }
+      return {
+        measure: spec.measure,
+        ok: raw?.ok === true,
+        detail: typeof raw?.detail === 'string' ? raw.detail : '',
+        values: raw?.values ?? {},
+      }
+    },
+    diagnostics(): RunDiagnostics {
+      return {
+        console: [...capture.console],
+        pageErrors: [...capture.pageErrors],
+        failedRequests: [...capture.failedRequests],
+      }
+    },
+    async setViewport(size: { width: number; height: number }): Promise<void> {
+      await current().setViewportSize({ width: size.width, height: size.height })
     },
     async close(): Promise<void> {
       if (connect !== undefined) return

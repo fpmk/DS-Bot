@@ -71,3 +71,19 @@ export class TestRunner {
         };
     }
 }
+/**
+ * Attach what the run spent in model calls.
+ *
+ * The runner itself makes no model call, so the caller that owns the phone (planning, a
+ * vision locate) hands the calls in and gets the same report back with the measured
+ * accounting on it. Wall time defaults to the run's own duration.
+ */
+export function withModelAccounting(report, calls, options = {}) {
+    const accounting = {
+        taskId: report.objective,
+        wallMs: options.wallMs ?? report.durationMs,
+        modelCalls: calls.length,
+        routes: calls,
+    };
+    return { ...report, accounting };
+}

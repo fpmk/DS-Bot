@@ -4,11 +4,15 @@ An independent intelligence layer for [DS Bot](../ds-bot/) and other DeepSeek Ha
 agents. It decides which model serves each operation, records what that decision cost, and
 reports why it was made.
 
-Status: **preview, phases 2–3 of the plan in
+Status: **preview, phases 2–7 of the plan in
 [`docs/plans/2026-11-29-agent-intelligence-engine.md`](../docs/plans/2026-11-29-agent-intelligence-engine.md)**.
 The engine, its tools, its DSH plugin entry and its DS Bot adapter are implemented and tested.
-Browser intelligence, visual recognition and autonomous UI testing are not implemented yet, and
-`mode: "managed"` currently behaves like `assisted`: it plans and routes, it does not own a turn.
+Browser intelligence ships as an **opt-in** provider (`aie:browser`, seven `aie_browser_*` tools:
+open, snapshot, act, wait, look, shot, test); visual recognition ships as a routed vision analyzer
+whose tool surface is `aie_browser_look` and the vision fallback inside `aie_browser_act`;
+autonomous UI testing ships as a deterministic runner over declared checks
+(`aie_browser_test`), with a model-written plan available through `planTest`. `mode: "managed"`
+still behaves like `assisted`: it plans and routes, it does not own a turn.
 
 ## What it does
 
@@ -48,8 +52,9 @@ Browser intelligence, visual recognition and autonomous UI testing are not imple
 - It does not write provider adapters. Providers come from DSH adapters
   (`dsh-llm-deepseek`, `dsh-llm-pi-ai`); a route is a `provider/model` pair or an alias.
 - It does not route in `passive` mode: passive registers the tools and nothing else. `assisted`
-  (and `managed`) route each turn at the claim boundary; per-step routing inside a turn is not
-  attempted yet, so a mid-turn escalation waits for the next turn.
+  (and `managed`) route each turn at the claim boundary. An agent step inside a turn is not
+  re-routed; a mid-turn escalation waits for the next turn. The engine's **own** model calls
+  inside a turn are routed, on the fixed internal classes described below.
 - DS Bot's desktop app cannot host a plugin's DSH settings page: it renders its own bundled
   frontend and never loads DSH client modules. That is why the in-chat settings card exists; a
   nav-based page inside DS Bot's own Settings would be a DS Bot core feature, not a plugin one.
@@ -61,6 +66,31 @@ Browser intelligence, visual recognition and autonomous UI testing are not imple
 - It does not persist metrics to disk. The ledger is in memory and is rebuilt per process.
 - Prices are estimates from your configuration. DSH publishes no prices, so an unpriced route
   reports `undefined` cost rather than an invented number.
+
+## Routing inside a turn
+
+A turn is routed **once**, at its boundary: the engine picks the model the *agent* will use for
+that turn, and a long turn keeps that route. Everything the engine does *inside* the turn is a
+different kind of call, and it does not inherit the turn's route. The split is explicit:
+
+| What is being called | Class | Why |
+| --- | --- | --- |
+| The turn itself (planning/reasoning/analysis the user asked for) | the turn's own route | The turn is the thing being routed; `decision` and `reasoning` stay turn-level |
+| `planTest` — writing a UI-test plan | `fast` | Planning a test is bounded instruction-following, not analysis |
+| Vision locate/analyze — `analyzeScreenshot`, `aie_browser_look` | `fast` | One structured answer from a screenshot |
+| Vision re-check of an earlier decision | `economy` | Confirming what was already found is cheap |
+| Every step inside `aie_execute` | `fast` | Internal plan steps are not the turn |
+| Retry after a failed internal call | `economy` | A retry is cheaper than another strong call |
+
+The mapping is data, not a convention: `INTERNAL_ROUTE_CLASS` in `src/core/service.ts` is exported
+and tested, `routeInternal(purpose)` applies it, and the execution engine is handed a router that
+forces `execution-step` (`fast`) and `cheap-retry` (`economy`) so a plan cannot spend a turn's
+route on its own steps. A purpose that is not in the map is a turn-level call and is never
+overridden.
+
+So one turn looks like: **agent turn on its route → engine's internal call(s) on `fast`/`economy`
+→ agent continues on its route**. A failure inside an internal call escalates inside its own class
+and does not change the turn.
 
 ## Install
 
@@ -132,7 +162,7 @@ installed) edits everything the engine needs:
 ![Agent Intelligence Engine settings page](docs/settings-page.png)
 
 - integration mode, auto-routing on/off;
-- one route per class (`fast`, `economy`, `reasoning`, `vision`) chosen from a dropdown of the
+- one route per class (`fast`, `economy`, `reasoning`, `vision`, `decision`) chosen from a dropdown of the
   models DS Bot is connected to, with **Auto** to derive it from the served models and a
   **Custom route…** escape hatch;
 - per-task cost and LLM-call budgets, and price cards as JSON.
@@ -148,18 +178,80 @@ the engine routes to whatever DSH serves there. The `aie_config` tool remains fo
 | `aie_status` | Mode, health, configured routes, open breakers, metrics summary |
 | `aie_dashboard` | Draw a read-only card in the chat: routes in effect, completed turns, route decisions, success rate, estimated cost, open breakers and the last routed turns |
 | `aie_route` | Classify and route one operation; `apply: true` with `agentId` applies the decision to a live agent between steps |
-| `aie_execute` | Plan (decision route), act, verify, recover and report one task; model calls go through the routed host stream |
-| `aie_metrics` | Metrics and, with `taskId`, that task's budget report |
+| `aie_execute` | Plan (decision route), act, verify, recover and report one task; each internal call runs on its own class. The report carries `accounting` — wall time, model calls and the route of every call |
+| `aie_metrics` | Metrics and, with `taskId`, that task's budget plus the same `accounting` shape built from the ledger |
+| `aie_browser_*` | Seven browser tools registered only when the opt-in provider takes DS Bot's browser slot (see below); `aie_browser_test` runs a declarative flow plus checks with measured conditions |
+
+## Honest accounting
+
+A task report is only useful if its cost is measurable, so `aie_execute` returns
+`accounting` next to the report it already returned:
+
+```json
+"accounting": {
+  "taskId": "qa-run-1",
+  "wallMs": 4210,
+  "modelCalls": 3,
+  "routes": [
+    { "step": "op-1", "route": { "provider": "deepseek", "model": "deepseek-flash" }, "durationMs": 1330 },
+    { "step": "op-2", "route": { "provider": "deepseek", "model": "deepseek-flash" }, "durationMs": 1180 }
+  ]
+}
+```
+
+- `wallMs` is measured wall time for the task, not a sum of estimates.
+- `modelCalls` is the number of model calls that actually completed.
+- `routes` names the provider/model of each call, in order, with its own duration. The turn's
+  planning call and the internal calls are both in the list, so a mixed task is readable.
+
+`aie_metrics` with a `taskId` returns the same shape from the ledger (attempt records know calls
+and latencies), and a UI-test report can carry it too: the runner makes no model call of its own,
+so the owner of the planning/vision call attaches them with `withModelAccounting(report, calls)`.
+The DS Bot browser provider is the natural caller; until its tool passes them, a UI-test report
+reports no accounting rather than inventing one.
+
+## Why `modelsKnown` or `pricingCards` can read 0
+
+These two numbers answer different questions and are reported separately:
+
+- **`modelsKnown`** is what *discovery* found: models the host's `llm` service reports through
+  `listProviders()`/`listModels()`. It is 0 when no model service is attached, or when the host
+  serves no catalog. Discovery used to read 0 while the host did serve models, because DSH names a
+  provider `{ id, name }` and `name` is a label, not the route key `listModels` expects; the source
+  is now normalized to the route `id`. If it is still 0, use `routesConfigured` (below): configured
+  routes run regardless of discovery.
+- **`routesConfigured`** (in `aie_status`, above the dashboard table) is the distinct
+  `provider/model` pairs the **configuration** names. It is known even when discovery has not
+  answered, so a status read can distinguish "the host tells me nothing" from "nothing is set".
+- **`pricingCards`** is the number of price cards in the configuration. **0 is correct there**:
+  DSH publishes no prices, and the engine deliberately does not invent them. With no price card a
+  route still runs and its cost is reported as unknown (`pricedAttempts` stays 0) instead of a
+  fabricated number. Add prices in the settings page or with `aie_config` `pricing` if you want
+  estimated cost.
 
 ## Browser provider (opt-in)
 
-When DS Bot serves its browser slot, the engine registers a provider (`aie:browser`) with five
+When DS Bot serves its browser slot, the engine registers a provider (`aie:browser`) with seven
 tools: `aie_browser_open`, `aie_browser_snapshot`, `aie_browser_act`, `aie_browser_test`,
 `aie_browser_wait`, `aie_browser_look`, `aie_browser_shot`. With a vision model attached,
 `look` returns screenshot-grounded coordinates and `act` falls back to them when the DOM cannot
 resolve a named target — vision proposes, the act then verifies the effect like any other action. The snapshot carries refs, roles, names, boxes, viewport/DPR/scroll, and
 obstruction; `act` resolves DOM-first, scrolls into view, refuses an obstructed click, verifies the
-effect and retries once with a fresh observation. Writes still go through DS Bot's approval gate:
+effect and retries once with a fresh observation.
+
+A test declares its work as data, never as code: `aie_browser_test` takes an optional **flow**
+(`open`, `act`, `wait`, `assert`, `shot`, `viewport` in order) and then a list of checks. A check is
+a condition plus optional **measurements**, and the measurements are returned as numbers:
+
+- conditions: `url`, `text`, `element`, `attribute`, `style`, `geometry`, `equal`, `scroll`,
+  `console` — presence/state checks stay the portable core, and the numeric kinds exist where a
+  provider can expose the value;
+- measurements: `geometry` (size/box), `equal` (two targets share a size within a tolerance),
+  `square` (rendered square within a tolerance), `scroll` (overflow on an axis, in pixels), `style`
+  (computed properties), plus `attributes`, `count` and `duration` where the driver can read them.
+
+A measurement a provider cannot expose is reported as unknown, never as passing, and an assertion
+on it therefore does not silently go green. Writes still go through DS Bot's approval gate:
 the host now passes it into a custom `openSession`, so a third-party session is not a way around
 the gate. Switch to it in the Plugins panel's browser slot; `builtin:refs` remains the default.
 
@@ -176,6 +268,10 @@ const engine = new AgentIntelligence({
 const decision = engine.route({ text: 'open the settings page', taskId: 't-1' })
 await engine.applyToAgent(agent, decision)          // between steps only
 
+// A call the plugin makes for itself does not inherit the turn's route.
+const internal = engine.routeInternal('ui-test-plan', { text: 'submit the form' })
+internal.routeClass                                  // 'fast'
+
 engine.recordAttempt({ route: decision.route!, routeClass: decision.routeClass, category: decision.category, ok: true, taskId: 't-1', usage: { inputTokens: 900, outputTokens: 120 } })
 engine.budget('t-1')
 engine.status()
@@ -183,6 +279,11 @@ engine.status()
 
 Inside DSH the same object is the `agentIntelligence` service, so other plugins can inject it
 instead of importing this package.
+
+The mapping itself is `INTERNAL_ROUTE_CLASS`, and the accounting helpers `accountingOf(report)` /
+`accountingFromAttempts(taskId, attempts)` are exported from `src/core/service.ts` (compiled to
+`lib/core/service.js`) for an in-package caller such as the browser provider; `withModelAccounting`
+is re-exported from the package root through `testing`.
 
 ## Benchmark
 

@@ -7,6 +7,8 @@ export interface DashboardInput {
   health: EngineHealth
   models: AieConfig['models']
   derived: Partial<Record<RouteClass, RouteTarget>>
+  /** Distinct `provider/model` routes the configuration names, discovery or not. */
+  routesConfigured?: RouteTarget[]
   breakers: unknown[]
   metrics: MetricsSummary
   recent: AttemptRecord[]
@@ -60,10 +62,14 @@ export function buildDashboardView(input: DashboardInput): Record<string, unknow
     })
   }
   if (modelCount === 0) {
+    const configured = input.routesConfigured ?? []
     children.push({
       type: 'callout',
       tone: 'warn',
-      text: 'No model catalog yet: this host has not reported the models it serves, so capability checks and the route dropdowns stay empty. Configured routes below still run.',
+      text: configured.length === 0
+        ? 'No model catalog yet: this host has not reported the models it serves, so capability checks and the route dropdowns stay empty. Configured routes below still run.'
+        : `No model catalog yet: this host has not reported the models it serves, so capability checks and the route dropdowns stay empty. `
+          + `${configured.length} route${configured.length === 1 ? '' : 's'} are configured explicitly (below) and still run.`,
     })
   }
   if (input.breakers.length > 0) {
@@ -80,7 +86,7 @@ export function buildDashboardView(input: DashboardInput): Record<string, unknow
       { type: 'metric', label: 'Completed turns', value: String(input.metrics.attempts), caption: 'recorded when a routed turn ends' },
       { type: 'metric', label: 'Route decisions', value: String(input.metrics.decisions), caption: 'one per turn the engine routed' },
       { type: 'metric', label: 'Success', value: percent(input.metrics.successRate), tone: input.metrics.successRate >= 0.9 ? 'good' : input.metrics.successRate >= 0.5 ? 'warn' : 'bad' },
-      { type: 'metric', label: 'Estimated cost', value: cost(input.metrics.costUsd), caption: input.metrics.pricedAttempts === 0 ? 'no price cards configured' : `${input.metrics.pricedAttempts} priced turns` },
+      { type: 'metric', label: 'Estimated cost', value: cost(input.metrics.costUsd), caption: input.metrics.pricedAttempts === 0 ? 'no price cards configured — DSH publishes no prices' : `${input.metrics.pricedAttempts} priced turns` },
     ],
   })
 
@@ -116,10 +122,12 @@ export function buildDashboardView(input: DashboardInput): Record<string, unknow
   })
 
   const health = input.health
+  const configuredCount = (input.routesConfigured ?? []).length
   children.push({
     type: 'text',
     tone: 'muted',
-    text: `Engine ${health.state} · v${health.version} · ${modelCount} model${modelCount === 1 ? '' : 's'} known · `
+    text: `Engine ${health.state} · v${health.version} · ${modelCount} model${modelCount === 1 ? '' : 's'} discovered · `
+      + `${configuredCount} route${configuredCount === 1 ? '' : 's'} configured · `
       + `llm ${health.capabilities.llm ? 'ok' : 'missing'} · DS Bot ${health.capabilities.dsBot ? 'ok' : 'not attached'}. `
       + 'Counters are in memory and reset when the app restarts; Settings → Usage is the durable record of model spend.',
   })

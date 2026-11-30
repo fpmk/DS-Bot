@@ -1,6 +1,16 @@
-import type { VisionComplete, VisionRequest, VisionResult, VisionTarget, VisionViewport } from './types.ts'
+import type { VisionComplete, VisionPurpose, VisionRequest, VisionResult, VisionRouteClass, VisionTarget, VisionViewport } from './types.ts'
 
 const INTERACTIONS = new Set(['click', 'type', 'hover', 'scroll', 'none'])
+
+/**
+ * The class each internal vision call runs on, whatever the turn was routed to. It is
+ * exported so callers and tests share one mapping instead of repeating the literals.
+ */
+export const VISION_ROUTE_CLASS: Readonly<Record<VisionPurpose, VisionRouteClass>> = Object.freeze({
+  'locate': 'fast',
+  'analyze': 'fast',
+  'recheck': 'economy',
+})
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value))
@@ -106,11 +116,18 @@ export async function analyzeScreenshot(options: {
   complete: VisionComplete
   request: VisionRequest
   minConfidence?: number
+  /** What this call is for; it decides the route class. Defaults to locating. */
+  purpose?: VisionPurpose
 }): Promise<VisionResult> {
   const minConfidence = options.minConfidence ?? 0.4
+  const purpose: VisionPurpose = options.purpose ?? 'locate'
   const prompt = buildVisionPrompt(options.request, { minConfidence })
   try {
-    const answer = await options.complete({ prompt, image: options.request.image })
+    const answer = await options.complete({
+      prompt,
+      image: options.request.image,
+      routeClass: VISION_ROUTE_CLASS[purpose],
+    })
     const parsed = parseVisionResponse(answer.text, options.request.viewport, minConfidence)
     return {
       targets: parsed.targets,

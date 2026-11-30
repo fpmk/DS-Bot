@@ -6,6 +6,8 @@ export interface DashboardInput {
     health: EngineHealth;
     models: AieConfig['models'];
     derived: Partial<Record<RouteClass, RouteTarget>>;
+    /** Distinct `provider/model` routes the configuration names, discovery or not. */
+    routesConfigured?: RouteTarget[];
     breakers: unknown[];
     metrics: MetricsSummary;
     recent: AttemptRecord[];

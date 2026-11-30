@@ -17,9 +17,15 @@ export interface TestPlan {
     steps: TestPlanStep[];
     source: 'model' | 'template';
 }
+/**
+ * The class UI-test planning runs on. Planning a test is an internal call made inside a
+ * turn, so it never inherits the turn's route; `economy` is only for cheap retries.
+ */
+export declare const TEST_PLAN_ROUTE_CLASS: "fast";
 export interface PlannerComplete {
     (request: {
         prompt: string;
+        routeClass?: typeof TEST_PLAN_ROUTE_CLASS;
     }): Promise<{
         text: string;
     }>;

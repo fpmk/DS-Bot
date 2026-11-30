@@ -1,4 +1,4 @@
-import { resolveConfig } from "./config.js";
+import { resolveConfig, resolveModelValue } from "./config.js";
 import { describeError } from "./errors.js";
 import { HealthTracker } from "./health.js";
 import { Logger } from "./logger.js";
@@ -32,6 +32,109 @@ function mergeConfig(current, patch) {
         limits: nested('limits'),
     };
 }
+/**
+ * Route classes the plugin uses for the model calls it makes for itself.
+ *
+ * A turn is routed once, at its boundary. Everything the plugin does *inside* a turn is
+ * not the turn: UI-test planning, vision locating and every execution step are internal
+ * calls, and they run on these classes whatever the turn's route happens to be. Planning
+ * a user-visible turn (`decision`/`reasoning`) is the one thing that keeps its route.
+ */
+export const INTERNAL_ROUTE_CLASS = Object.freeze({
+    'ui-test-plan': 'fast',
+    'vision-locate': 'fast',
+    'vision-analyze': 'fast',
+    // Re-checking a decision already taken is a cheap confirmation, not a new analysis.
+    'vision-recheck': 'economy',
+    'execution-step': 'fast',
+    'cheap-retry': 'economy',
+});
+/**
+ * Normalize the host's model service before capability discovery.
+ *
+ * DSH describes a provider as `{ id, name }`, and `name` is a human label, not the route
+ * key `listModels` expects. Passing the label through made every catalog read answer with
+ * nothing, so the engine reported `modelsKnown: 0` while the host served models. The
+ * route key is `id`; strings and records with `provider` are accepted for other hosts.
+ */
+function normalizeCapabilitySource(source) {
+    if (source === undefined)
+        return undefined;
+    const listProviders = source.listProviders;
+    const listModels = source.listModels;
+    if (typeof listProviders !== 'function' && typeof listModels !== 'function')
+        return undefined;
+    return {
+        ...(listProviders === undefined ? {} : {
+            listProviders: () => {
+                const raw = listProviders.call(source);
+                if (raw !== null && typeof raw === 'object' && typeof raw.then === 'function') {
+                    return Promise.resolve(raw).then(entries => normalizeProviders(entries));
+                }
+                return normalizeProviders(raw);
+            },
+        }),
+        ...(listModels === undefined ? {} : {
+            listModels: (provider) => listModels.call(source, provider),
+        }),
+    };
+}
+function normalizeProviders(value) {
+    if (!Array.isArray(value))
+        return value;
+    return value.map(entry => {
+        if (typeof entry === 'string')
+            return entry;
+        const item = entry !== null && typeof entry === 'object' ? entry : {};
+        const key = item.id ?? item.provider ?? item.route ?? item.name;
+        return typeof key === 'string' ? { provider: key } : entry;
+    });
+}
+/** The distinct `provider/model` routes the configuration names, however it names them. */
+function configuredRoutes(config) {
+    const seen = new Map();
+    for (const value of Object.values(config.models)) {
+        if (value === undefined)
+            continue;
+        const resolved = resolveModelValue(value, config.modelAliases);
+        if (resolved.target === undefined)
+            continue;
+        const { provider, model } = resolved.target;
+        seen.set(`${provider}/${model}`, resolved.target);
+    }
+    return [...seen.values()];
+}
+/**
+ * Fold an execution report into the accounting a report needs: wall time, model calls,
+ * and the route each call used. The report already carries the per-step data; this is the
+ * one shape a user can check without reading the steps.
+ */
+export function accountingOf(report) {
+    const calls = report.steps
+        .filter((step) => step.kind === 'llm' && step.route !== undefined)
+        .map(step => ({ step: step.id, route: step.route, durationMs: step.durationMs }));
+    return {
+        taskId: report.taskId,
+        wallMs: report.durationMs,
+        modelCalls: report.llmCalls,
+        routes: calls,
+    };
+}
+/** The same accounting, built from the ledger's attempt records for one task. */
+export function accountingFromAttempts(taskId, attempts) {
+    const rows = attempts.filter(attempt => attempt.taskId === taskId);
+    return {
+        taskId,
+        wallMs: rows.reduce((sum, attempt) => sum + (attempt.latencyMs ?? 0), 0),
+        modelCalls: rows.length,
+        routes: rows.map(attempt => ({
+            step: attempt.category,
+            route: attempt.route,
+            routeClass: attempt.routeClass,
+            durationMs: attempt.latencyMs ?? 0,
+        })),
+    };
+}
 export class AgentIntelligence {
     current;
     metrics = new MetricsStore();
@@ -57,7 +160,7 @@ export class AgentIntelligence {
         this.current = resolveConfig(options.config);
         this.logger = options.logger ?? new Logger(this.current.logLevel);
         this.currentRates = new RateTable(this.current.pricing);
-        this.capabilities = new CapabilityIndex(options.llm);
+        this.capabilities = new CapabilityIndex(normalizeCapabilitySource(options.llm));
         this.health = new HealthTracker(this.current.mode);
         this.currentRouter = new ModelRouter({
             config: this.current,
@@ -99,7 +202,7 @@ export class AgentIntelligence {
     /** Attach or detach the host model service without rebuilding the engine. */
     useLlm(source) {
         try {
-            const count = this.capabilities.setSource(source);
+            const count = this.capabilities.setSource(normalizeCapabilitySource(source));
             this.health.noteCapabilities({ llm: source !== undefined });
             this.health.noteModels(count);
             void this.capabilities.whenSettled().then(size => {
@@ -181,11 +284,43 @@ export class AgentIntelligence {
             return undefined;
         }
     }
+    /**
+     * Route one model call the plugin makes for itself.
+     *
+     * The turn's route is irrelevant here: a QA plan step, a vision locate or an execution
+     * step runs on the class `INTERNAL_ROUTE_CLASS` names, so a long turn cannot make its
+     * own sub-calls expensive, and an internal failure escalates inside its own class
+     * instead of dragging the turn with it.
+     */
+    routeInternal(purpose, operation = {}) {
+        const routeClass = INTERNAL_ROUTE_CLASS[purpose];
+        const decision = this.router.route({ ...operation, routeClass });
+        return { ...decision, reason: `internal ${purpose} → ${routeClass}: ${decision.reason}` };
+    }
+    /**
+     * The router the execution engine sees. Every step it runs is an internal call, so its
+     * route is forced to `fast`, and its failure path retries on `economy` — a cheap retry,
+     * not another strong turn.
+     */
+    internalRouter() {
+        const router = this.router;
+        const wrapped = Object.create(router);
+        wrapped.route = ((operation, options = {}) => {
+            const routeClass = INTERNAL_ROUTE_CLASS['execution-step'];
+            return router.route({ ...operation, routeClass }, options);
+        });
+        wrapped.escalate = ((operation, decision) => {
+            const exclude = decision.route === null ? [] : [decision.route];
+            const next = router.route({ ...operation, routeClass: INTERNAL_ROUTE_CLASS['cheap-retry'] }, { exclude, escalations: decision.escalations + 1 });
+            return next.route === null ? null : next;
+        });
+        return wrapped;
+    }
     /** Run one plan: route operations, verify what code can verify, recover, report. */
     async execute(options) {
         const engine = new ExecutionEngine({
             config: this.config,
-            router: this.router,
+            router: this.internalRouter(),
             metrics: this.metrics,
             rates: this.rates,
             host: this.host,
@@ -296,6 +431,7 @@ export class AgentIntelligence {
             health: this.health.report(),
             models: { ...this.current.models },
             derived: { ...this.derived },
+            routesConfigured: configuredRoutes(this.current),
             breakers: this.router.openBreakers(),
             metrics: this.metrics.summary(),
         };

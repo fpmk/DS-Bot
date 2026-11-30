@@ -1,3 +1,4 @@
+import { accountingFromAttempts, accountingOf } from "../core/service.js";
 import { settingsViewPayload } from "../settings/view.js";
 import { dashboardPayload } from "../settings/dashboard.js";
 const CATEGORIES = [
@@ -87,7 +88,7 @@ export function createTools(engine) {
         },
         {
             name: 'aie_execute',
-            description: 'Run a task through the execution engine: plan with the decision route (one extra model call), route each model call, verify, recover, and return a structured report.',
+            description: 'Run a task through the execution engine: plan with the decision route (one extra model call), route each internal call on its own class, verify, recover, and return a structured report with wall time, model calls and the route of each call.',
             parameters: {
                 type: 'object',
                 properties: {
@@ -110,7 +111,9 @@ export function createTools(engine) {
                     ...(taskId === undefined ? {} : { taskId }),
                     ...(maxRetries === undefined ? {} : { maxRetries }),
                 });
-                return json(report);
+                // Wall time, model calls and the route of each call travel with the report, so a
+                // caller can price a QA run without reading the steps.
+                return json({ ...report, accounting: accountingOf(report) });
             },
         },
         {
@@ -129,6 +132,7 @@ export function createTools(engine) {
                     breakers: status.breakers,
                     metrics,
                     recent,
+                    routesConfigured: status.routesConfigured,
                 }));
             },
         },
@@ -208,7 +212,14 @@ export function createTools(engine) {
                 const taskId = stringArg(args, 'taskId');
                 return json({
                     ...engine.summary(limit),
-                    ...(taskId === undefined ? {} : { budget: engine.budget(taskId) }),
+                    ...(taskId === undefined
+                        ? {}
+                        : {
+                            budget: engine.budget(taskId),
+                            // The ledger knows calls and latency per task; a task report has the exact
+                            // wall time, this is the same shape from what was recorded.
+                            accounting: accountingFromAttempts(taskId, engine.metrics.recentAttempts(200)),
+                        }),
                 });
             },
         },

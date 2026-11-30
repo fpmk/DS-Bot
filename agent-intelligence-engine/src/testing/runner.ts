@@ -1,3 +1,4 @@
+import type { ModelCallRecord, TaskAccounting } from '../core/types.ts'
 import type { TestCase, TestFailureClass, TestReport, TestStepResult } from './types.ts'
 
 const NETWORK = /net::err|dns|econn|enotfound|socket|network|failed to fetch|connection (refused|reset)/i
@@ -72,4 +73,25 @@ export class TestRunner {
       evidenceCount: results.filter(result => result.evidence !== undefined).length,
     }
   }
+}
+
+/**
+ * Attach what the run spent in model calls.
+ *
+ * The runner itself makes no model call, so the caller that owns the phone (planning, a
+ * vision locate) hands the calls in and gets the same report back with the measured
+ * accounting on it. Wall time defaults to the run's own duration.
+ */
+export function withModelAccounting(
+  report: TestReport,
+  calls: ModelCallRecord[],
+  options: { wallMs?: number } = {},
+): TestReport {
+  const accounting: TaskAccounting = {
+    taskId: report.objective,
+    wallMs: options.wallMs ?? report.durationMs,
+    modelCalls: calls.length,
+    routes: calls,
+  }
+  return { ...report, accounting }
 }
