@@ -9,7 +9,12 @@ function routeText(value) {
     if (typeof value === 'string' && value.trim() !== '')
         return value.trim();
     const target = value;
-    return typeof target?.provider === 'string' && typeof target.model === 'string' ? `${target.provider}/${target.model}` : '';
+    if (typeof target?.provider !== 'string' || typeof target.model !== 'string')
+        return '';
+    // The effort is part of the route, not a detail: "neon @ max" and "neon" behave differently.
+    return typeof target.reasoningEffort === 'string' && target.reasoningEffort !== ''
+        ? `${target.provider}/${target.model} @ ${target.reasoningEffort}`
+        : `${target.provider}/${target.model}`;
 }
 function percent(value) {
     return `${Math.round(value * 100)}%`;

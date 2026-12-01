@@ -50,6 +50,10 @@ export function apply(ctx: DshContext, rawConfig: unknown = {}): void {
     const target = value as { provider?: unknown; model?: unknown } | null | undefined
     return typeof target?.provider === 'string' && typeof target.model === 'string' ? `${target.provider}/${target.model}` : ''
   }
+  const effortText = (target: unknown): string => {
+    const entry = target !== null && typeof target === 'object' ? target as { reasoningEffort?: unknown } : undefined
+    return typeof entry?.reasoningEffort === 'string' ? entry.reasoningEffort : ''
+  }
   const syncGuiChoices = (): void => {
     try {
       updateGuiChoices({
@@ -57,8 +61,16 @@ export function apply(ctx: DshContext, rawConfig: unknown = {}): void {
           provider: info.provider,
           model: info.model,
           ...(info.inputModalities === undefined ? {} : { images: info.inputModalities.includes('image') }),
+          ...(info.reasoningEfforts === undefined ? {} : { efforts: info.reasoningEfforts }),
         })),
         aliases: Object.keys(engine.config.modelAliases ?? {}),
+        currentEfforts: {
+          fast: effortText(engine.config.models.fast),
+          economy: effortText(engine.config.models.economy),
+          reasoning: effortText(engine.config.models.reasoning),
+          vision: effortText(engine.config.models.vision),
+          decision: effortText(engine.config.models.decision),
+        },
         current: {
           fast: routeText(engine.config.models.fast),
           economy: routeText(engine.config.models.economy),

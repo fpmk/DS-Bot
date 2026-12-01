@@ -15,6 +15,13 @@ try {
         reasoning: z.string().default('').volatile(),
         vision: z.string().default('').volatile(),
         decision: z.string().default('').volatile(),
+        // Reasoning effort travels with each route, not with the plugin: a planning route and
+        // a vision route rarely want the same depth.
+        fastEffort: z.string().default('').volatile(),
+        economyEffort: z.string().default('').volatile(),
+        reasoningEffort: z.string().default('').volatile(),
+        visionEffort: z.string().default('').volatile(),
+        decisionEffort: z.string().default('').volatile(),
         maxCostUsdPerTask: z.number().default(0).volatile(),
         maxLlmCallsPerTask: z.number().default(0).volatile(),
         pricingJson: z.string().default('').volatile(),
@@ -52,6 +59,36 @@ function routeSelect(z, models, aliases, current) {
  * what reaches the form; the initial schema keeps plain strings, which also means a config
  * saved in any earlier session still validates when the plugin mounts.
  */
+const EFFORT_FIELD = {
+    fast: 'fastEffort',
+    economy: 'economyEffort',
+    reasoning: 'reasoningEffort',
+    vision: 'visionEffort',
+    decision: 'decisionEffort',
+};
+function effortSelect(z, efforts, current) {
+    const parts = [z.const('').description('Model default')];
+    const seen = new Set(['']);
+    for (const effort of efforts) {
+        if (seen.has(effort))
+            continue;
+        seen.add(effort);
+        parts.push(z.const(effort).description(effort));
+    }
+    if (current !== '' && !seen.has(current))
+        parts.push(z.const(current).description(`${current} — not offered now`));
+    return z.union(parts).default('');
+}
+/** `provider/model` plus an effort becomes the object route the engine reads. */
+export function routeWithEffort(value, effort) {
+    const trimmed = effort.trim();
+    if (trimmed === '')
+        return value;
+    const slash = value.indexOf('/');
+    if (slash <= 0 || slash === value.length - 1)
+        return value;
+    return { provider: value.slice(0, slash), model: value.slice(slash + 1), reasoningEffort: trimmed };
+}
 export function updateGuiChoices(choices) {
     const z = schema;
     const object = root;
@@ -62,7 +99,9 @@ export function updateGuiChoices(choices) {
         return false;
     offeredSignature = signature;
     const images = choices.models.filter(model => model.images === true);
+    const efforts = [...new Set(choices.models.flatMap(model => model.efforts ?? []))].sort();
     for (const field of ROUTE_FIELDS) {
+        object.dict[EFFORT_FIELD[field]] = effortSelect(z, efforts, choices.currentEfforts?.[field] ?? '');
         // The vision route can only use a model that takes images; without a known image
         // model the full catalog stays offered rather than an empty select.
         const offered = field === 'vision' && images.length > 0 ? images : choices.models;
@@ -107,7 +146,7 @@ export function engineConfigFromRow(raw) {
     for (const routeClass of ROUTE_FIELDS) {
         const value = text(row[routeClass]);
         if (value !== '')
-            models[routeClass] = value;
+            models[routeClass] = routeWithEffort(value, text(row[`${routeClass}Effort`]));
     }
     const limits = {};
     const cost = nonNegative(row.maxCostUsdPerTask);

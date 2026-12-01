@@ -16,6 +16,8 @@ export interface GuiModelChoice {
     model: string;
     /** Whether the model takes image input; the vision route needs one that does. */
     images?: boolean;
+    /** The reasoning efforts this model advertises; the effort selects offer their union. */
+    efforts?: string[];
 }
 /** The choices the route selects offer. */
 export interface GuiChoices {
@@ -24,15 +26,12 @@ export interface GuiChoices {
     aliases?: string[];
     /** The routes in the running configuration; kept selectable when the catalog lost them. */
     current?: Partial<Record<RouteField, string>>;
+    /** The reasoning effort configured for each route, as the route's model spells it. */
+    currentEfforts?: Partial<Record<RouteField, string>>;
 }
 export declare const Config: SchemaObjectLike | undefined;
-/**
- * Turn the four route fields into selects over the models this host actually serves.
- *
- * DSH reads the schema once per settings read, so replacing the field schemas in place is
- * what reaches the form; the initial schema keeps plain strings, which also means a config
- * saved in any earlier session still validates when the plugin mounts.
- */
+/** `provider/model` plus an effort becomes the object route the engine reads. */
+export declare function routeWithEffort(value: string, effort: string): string | Record<string, string>;
 export declare function updateGuiChoices(choices: GuiChoices): boolean;
 /**
  * Volatile config fields arrive as stable live references (`{ get() }`), not plain

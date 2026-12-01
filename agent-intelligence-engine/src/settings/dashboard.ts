@@ -24,8 +24,12 @@ const ROUTE_ROWS: Array<{ label: string; routeClass: RouteClass }> = [
 
 function routeText(value: unknown): string {
   if (typeof value === 'string' && value.trim() !== '') return value.trim()
-  const target = value as { provider?: unknown; model?: unknown } | null | undefined
-  return typeof target?.provider === 'string' && typeof target.model === 'string' ? `${target.provider}/${target.model}` : ''
+  const target = value as { provider?: unknown; model?: unknown; reasoningEffort?: unknown } | null | undefined
+  if (typeof target?.provider !== 'string' || typeof target.model !== 'string') return ''
+  // The effort is part of the route, not a detail: "neon @ max" and "neon" behave differently.
+  return typeof target.reasoningEffort === 'string' && target.reasoningEffort !== ''
+    ? `${target.provider}/${target.model} @ ${target.reasoningEffort}`
+    : `${target.provider}/${target.model}`
 }
 
 function percent(value: number): string {
